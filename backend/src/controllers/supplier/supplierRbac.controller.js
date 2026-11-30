@@ -134,7 +134,7 @@ export const ROLE_PRESETS = {
  */
 export const getSupplierStaffList = async (req, res) => {
   try {
-    const currentSupplierId = req.supplier?.id;
+    const currentSupplierId = req.supplier?.id || req.user?.id || req.supplierId;
 
     const rows = await prisma.$queryRawUnsafe(`
       SELECT 
@@ -213,7 +213,7 @@ export const getSupplierStaffList = async (req, res) => {
  */
 export const getMySupplierPermissions = async (req, res) => {
   try {
-    const supplierId = req.supplier?.id;
+    const supplierId = req.supplier?.id || req.user?.id || req.supplierId;
     if (!supplierId) {
       return res.status(401).json({ success: false, error: 'Unauthorized' });
     }
@@ -362,7 +362,8 @@ export const updateSupplierStaffPermissions = async (req, res) => {
  */
 export const createSupplierStaff = async (req, res) => {
   try {
-    const currentSupplier = req.supplier;
+    const currentSupplier = req.supplier || req.user || {};
+    const currentSupplierId = currentSupplier.id || req.supplierId;
     const { name, email, phone, role, station, permissions } = req.body;
 
     if (!name || (!email && !phone)) {
@@ -378,9 +379,66 @@ export const createSupplierStaff = async (req, res) => {
       assignedPermissions = ROLE_PRESETS[assignedRole]?.permissions || ROLE_PRESETS.DISPATCH_STAFF.permissions;
     }
 
-    const newId = `staff_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const cleanEmail = email ? email.trim().toLowerCase() : `${name.toLowerCase().replace(/[^a-z0-9]/g, '')}.${Date.now()}@supplier.meesho`;
     const cleanPhone = phone ? phone.trim().replace(/[^0-9]/g, '') : null;
+
+    // Check if a profile with this phone or email already exists in PostgreSQL
+    const existingProfiles = await prisma.$queryRawUnsafe(`
+      SELECT id, full_name AS "fullName", email, phone, role, supplier_role AS "supplierRole", store_name AS "storeName"
+      FROM profiles
+      WHERE (email IS NOT NULL AND LOWER(email) = LOWER($1))
+         OR (phone IS NOT NULL AND phone = $2)
+      LIMIT 1
+    `, cleanEmail, cleanPhone || '___NO_PHONE___');
+
+    if (existingProfiles && existingProfiles.length > 0) {
+      const existing = existingProfiles[0];
+
+      // If user tries to add their own current account
+      if (existing.id === currentSupplierId) {
+        return res.status(400).json({
+          success: false,
+          error: 'You cannot add your own Store Owner account as staff. Store Owner already has full access across all 12 modules.'
+        });
+      }
+
+      // Seamlessly link and update the existing profile with the new staff role and permissions
+      await prisma.$executeRawUnsafe(`
+        UPDATE profiles
+        SET supplier_role = $1,
+            permissions = $2::jsonb,
+            station = $3,
+            parent_supplier_id = $4,
+            updated_at = NOW()
+        WHERE id = $5
+      `,
+        assignedRole,
+        JSON.stringify(assignedPermissions),
+        station ? station.trim() : 'Warehouse Station 1',
+        currentSupplierId,
+        existing.id
+      );
+
+      return res.status(200).json({
+        success: true,
+        message: `User "${existing.fullName || name}" linked as staff member with ${ROLE_PRESETS[assignedRole]?.label || assignedRole} permissions`,
+        staff: {
+          id: existing.id,
+          name: existing.fullName || name.trim(),
+          storeName: currentSupplier.storeName || 'My Supplier Store',
+          email: existing.email || cleanEmail,
+          phone: existing.phone || cleanPhone,
+          role: assignedRole,
+          station: station ? station.trim() : 'Warehouse Station 1',
+          permissions: assignedPermissions,
+          status: 'ACTIVE',
+          dateAdded: new Date().toISOString().split('T')[0]
+        }
+      });
+    }
+
+    // Otherwise create brand new staff profile in PostgreSQL
+    const newId = `staff_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     await prisma.$executeRawUnsafe(`
       INSERT INTO profiles (
@@ -409,7 +467,7 @@ export const createSupplierStaff = async (req, res) => {
       assignedRole,
       JSON.stringify(assignedPermissions),
       station ? station.trim() : 'Warehouse Station 1',
-      currentSupplier.id
+      currentSupplierId
     );
 
     return res.status(201).json({
@@ -422,7 +480,7 @@ export const createSupplierStaff = async (req, res) => {
         email: cleanEmail,
         phone: cleanPhone,
         role: assignedRole,
-        station: station || 'Warehouse Station 1',
+        station: station ? station.trim() : 'Warehouse Station 1',
         permissions: assignedPermissions,
         status: 'ACTIVE',
         dateAdded: new Date().toISOString().split('T')[0]
@@ -446,7 +504,8 @@ export const deleteSupplierStaff = async (req, res) => {
   try {
     const { id } = req.params;
 
-    if (id === req.supplier?.id) {
+    const currentSupplierId = req.supplier?.id || req.user?.id || req.supplierId;
+    if (id === currentSupplierId) {
       return res.status(400).json({
         success: false,
         error: 'Cannot delete the primary Store Owner account'

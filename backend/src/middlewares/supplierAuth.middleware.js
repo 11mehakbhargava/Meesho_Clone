@@ -150,6 +150,7 @@ export const verifySupplier = async (req, res, next) => {
     }
 
     req.user = profile;
+    req.supplier = profile;
     req.supplierId = profile.id;
     return next();
   } catch (error) {

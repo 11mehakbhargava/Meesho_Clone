@@ -118,7 +118,7 @@ async function request(endpoint, options = {}) {
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-      throw new Error(data.message || `API error (${response.status})`);
+      throw new Error(data.message || data.error || data.details || `API error (${response.status})`);
     }
 
     return data;
