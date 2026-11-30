@@ -10,7 +10,8 @@ import {
 } from '../../utils/emailTemplates.js';
 import { getUploadDir } from '../../middlewares/upload.middleware.js';
 import { uploadFileToSupabase } from '../../services/supabaseStorage.service.js';
-import { generateOrderPdf } from '../../services/invoicePdf.service.js';
+import { generateOrderPdf, generateBatchShippingLabelsPdf } from '../../services/invoicePdf.service.js';
+import { ensureOrderAwb } from '../../utils/awbTracking.util.js';
 
 // Helper to persist uploaded files to Supabase Storage or fallback to local/tmp URL
 const uploadFileToStorage = async (file, baseUrl) => {
@@ -1335,7 +1336,18 @@ export const getSupplierOrders = async (req, res, next) => {
     });
 
     // Scope orderStatus and totalAmount strictly to this supplier's items to avoid multi-vendor collision
+    const updatesToPersist = [];
     const scopedOrders = orders.map((ord) => {
+      const { shipping, wasUpdated } = ensureOrderAwb(ord);
+      if (wasUpdated) {
+        updatesToPersist.push(
+          prisma.order.update({
+            where: { id: ord.id },
+            data: { shippingAddress: shipping },
+          }).catch((err) => console.warn(`Failed to persist AWB for order ${ord.id}:`, err.message))
+        );
+      }
+
       const supplierTotal = ord.items.reduce(
         (sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1),
         0
@@ -1343,12 +1355,17 @@ export const getSupplierOrders = async (req, res, next) => {
       const supplierOrderStatus = deriveAggregateOrderStatus(ord.items);
       return {
         ...ord,
+        shippingAddress: shipping,
         parentOrderStatus: ord.orderStatus,
         parentTotalAmount: ord.totalAmount,
         orderStatus: supplierOrderStatus,
         totalAmount: Math.round(supplierTotal * 100) / 100,
       };
     });
+
+    if (updatesToPersist.length > 0) {
+      Promise.all(updatesToPersist).catch(() => {});
+    }
 
     return res.status(200).json({
       success: true,
@@ -1456,10 +1473,23 @@ export const updateOrderStatus = async (req, res, next) => {
 
       const derivedParentStatus = deriveAggregateOrderStatus(allOrderItems);
 
+      const { shipping } = ensureOrderAwb(order);
+      if (['CONFIRMED', 'SHIPPED'].includes(targetStatus)) {
+        if (targetStatus === 'SHIPPED') {
+          shipping.dispatchedAt = new Date().toISOString();
+          if (req.user?.fullName) {
+            shipping.dispatchedBy = req.user.fullName;
+            shipping.dispatchedByStaffId = req.staffId || req.user.id;
+            shipping.dispatchedStation = req.user.station || 'Main Warehouse Bay';
+          }
+        }
+      }
+
       const updatedParentOrder = await tx.order.update({
         where: { id },
         data: {
           orderStatus: derivedParentStatus,
+          shippingAddress: shipping,
           ...(derivedParentStatus === 'DELIVERED' ? { paymentStatus: 'PAID' } : {}),
         },
       });
@@ -1935,6 +1965,195 @@ export const downloadShippingLabel = async (req, res, next) => {
     pdfDoc.pipe(res);
   } catch (error) {
     console.error('Error generating shipping label PDF:', error);
+    next(error);
+  }
+};
+
+/**
+ * 12B. Download Consolidated Multi-Page 4x6 Shipping Labels PDF for Batch Printing
+ * POST /api/supplier/orders/batch-shipping-labels
+ * Body: { orderIds: string[] } or Query: ?ids=id1,id2
+ */
+export const downloadBatchShippingLabels = async (req, res, next) => {
+  try {
+    const supplierId = req.supplierId || req.user?.id;
+    if (!supplierId) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Supplier session missing' });
+    }
+
+    let orderIds = req.body?.orderIds;
+    if (!orderIds || !Array.isArray(orderIds) || orderIds.length === 0) {
+      if (req.query.ids) {
+        orderIds = req.query.ids.split(',').map((s) => s.trim()).filter(Boolean);
+      }
+    }
+
+    if (!orderIds || !Array.isArray(orderIds) || orderIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please select at least one order to generate batch shipping labels.',
+      });
+    }
+
+    const orders = await prisma.order.findMany({
+      where: {
+        id: { in: orderIds },
+        items: {
+          some: { product: { supplierId } },
+        },
+      },
+      include: {
+        items: {
+          where: { product: { supplierId } },
+          include: { product: true },
+        },
+        user: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (orders.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: 'No matching orders found for your supplier store.',
+      });
+    }
+
+    // Ensure AWBs are assigned to all orders and persisted
+    const updates = [];
+    orders.forEach((ord) => {
+      const { shipping, wasUpdated } = ensureOrderAwb(ord);
+      ord.shippingAddress = shipping;
+      if (wasUpdated) {
+        updates.push(
+          prisma.order.update({
+            where: { id: ord.id },
+            data: { shippingAddress: shipping },
+          }).catch(() => {})
+        );
+      }
+    });
+    if (updates.length > 0) {
+      await Promise.all(updates);
+    }
+
+    const supplierProfile = await prisma.profile.findUnique({ where: { id: supplierId } }).catch(() => null);
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="BatchShippingLabels-${orders.length}-Orders.pdf"`);
+
+    const pdfDoc = generateBatchShippingLabelsPdf(orders, supplierProfile);
+    pdfDoc.pipe(res);
+  } catch (error) {
+    console.error('Error generating batch shipping labels PDF:', error);
+    next(error);
+  }
+};
+
+/**
+ * 12C. Bulk Update Order Status (Bulk Dispatch / Bulk Confirm)
+ * POST /api/supplier/orders/bulk-status
+ * Body: { orderIds: string[], status: 'CONFIRMED' | 'SHIPPED' | 'DELIVERED' }
+ */
+export const bulkUpdateOrderStatus = async (req, res, next) => {
+  try {
+    const supplierId = req.supplierId || req.user?.id;
+    if (!supplierId) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Supplier session missing' });
+    }
+
+    const { orderIds, status: rawStatus } = req.body;
+    const targetStatus = (rawStatus || '').toUpperCase();
+
+    const allowedStatuses = ['CONFIRMED', 'SHIPPED', 'DELIVERED', 'CANCELLED'];
+    if (!allowedStatuses.includes(targetStatus)) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid status. Allowed values for bulk update: ${allowedStatuses.join(', ')}`,
+      });
+    }
+
+    if (!Array.isArray(orderIds) || orderIds.length === 0) {
+      return res.status(400).json({ success: false, error: 'Please provide an array of orderIds to update' });
+    }
+
+    // Find all matching orders containing items for this supplier
+    const orders = await prisma.order.findMany({
+      where: {
+        id: { in: orderIds },
+        items: {
+          some: { product: { supplierId } },
+        },
+      },
+      include: {
+        items: {
+          include: { product: true },
+        },
+      },
+    });
+
+    if (orders.length === 0) {
+      return res.status(404).json({ success: false, error: 'No matching orders found for your supplier store' });
+    }
+
+    let updatedCount = 0;
+    for (const ord of orders) {
+      const supplierItemIds = ord.items
+        .filter((it) => it.product?.supplierId === supplierId)
+        .map((it) => it.id);
+
+      if (supplierItemIds.length === 0) continue;
+
+      const { shipping } = ensureOrderAwb(ord);
+      if (['CONFIRMED', 'SHIPPED'].includes(targetStatus)) {
+        if (targetStatus === 'SHIPPED') {
+          shipping.dispatchedAt = new Date().toISOString();
+          if (req.user?.fullName) {
+            shipping.dispatchedBy = req.user.fullName;
+            shipping.dispatchedByStaffId = req.staffId || req.user.id;
+            shipping.dispatchedStation = req.user.station || 'Main Warehouse Bay';
+          }
+        }
+      }
+
+      await prisma.$transaction(async (tx) => {
+        // 1. Update this supplier's items in the order
+        await tx.orderItem.updateMany({
+          where: { id: { in: supplierItemIds } },
+          data: { itemStatus: targetStatus },
+        });
+
+        // 2. Derive parent order status
+        const allItems = await tx.orderItem.findMany({
+          where: { orderId: ord.id },
+        });
+        const parentStatus = deriveAggregateOrderStatus(allItems);
+
+        await tx.order.update({
+          where: { id: ord.id },
+          data: {
+            orderStatus: parentStatus,
+            shippingAddress: shipping,
+            ...(parentStatus === 'DELIVERED' ? { paymentStatus: 'PAID' } : {}),
+          },
+        });
+      });
+
+      updatedCount++;
+
+      if (targetStatus === 'SHIPPED') {
+        sendOrderDispatchedEmail({ orderId: ord.id }).catch(() => {});
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Successfully updated ${updatedCount} orders to ${targetStatus}`,
+      updatedCount,
+      targetStatus,
+    });
+  } catch (error) {
+    console.error('Error in bulk update order status:', error);
     next(error);
   }
 };

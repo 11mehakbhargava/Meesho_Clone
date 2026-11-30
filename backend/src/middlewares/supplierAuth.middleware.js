@@ -165,7 +165,11 @@ export const verifySupplier = async (req, res, next) => {
 
     req.user = profile;
     req.supplier = profile;
-    req.supplierId = profile.id;
+    req.staffProfile = profile.parentSupplierId ? profile : null;
+    req.staffId = profile.parentSupplierId ? profile.id : null;
+    req.storeOwnerId = profile.parentSupplierId || profile.id;
+    // Multi-tenant Store Scoping: All catalog, order, and financial queries scope to the Store Owner
+    req.supplierId = profile.parentSupplierId || profile.id;
     return next();
   } catch (error) {
     return res.status(401).json({

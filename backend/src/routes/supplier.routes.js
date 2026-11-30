@@ -17,6 +17,8 @@ import {
   getSupplierAnalytics,
   downloadOrderInvoice,
   downloadShippingLabel,
+  downloadBatchShippingLabels,
+  bulkUpdateOrderStatus,
   getSupplierReturns,
   updateReturnStatus,
   getSupplierReviews,
@@ -83,6 +85,9 @@ router.post('/categories', requireSupplierPermission('add-product'), addCategory
 
 // Orders & Fulfillment
 router.get('/orders', requireSupplierPermission('orders'), getSupplierOrders);
+router.post('/orders/batch-shipping-labels', requireSupplierPermission('orders'), downloadBatchShippingLabels);
+router.get('/orders/batch-shipping-labels', requireSupplierPermission('orders'), downloadBatchShippingLabels);
+router.post('/orders/bulk-status', requireSupplierPermission('orders'), bulkUpdateOrderStatus);
 router.patch('/orders/:id/status', requireSupplierPermission('orders'), updateOrderStatus);
 router.get('/orders/:id/invoice', requireSupplierPermission('orders'), downloadOrderInvoice);
 router.get('/orders/:id/shipping-label', requireSupplierPermission('orders'), downloadShippingLabel);

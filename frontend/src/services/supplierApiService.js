@@ -471,6 +471,39 @@ export function downloadShippingLabel(orderId) {
   window.open(url, '_blank');
 }
 
+export async function downloadBatchShippingLabels(orderIds) {
+  const token = getAuthToken();
+  const res = await fetch(`${API_BASE_URL}/supplier/orders/batch-shipping-labels`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ orderIds }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Failed to download batch labels' }));
+    throw new Error(err.error || 'Failed to download batch labels');
+  }
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `BatchShippingLabels-${orderIds.length}-Orders.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+export async function bulkUpdateSupplierOrderStatus(orderIds, status) {
+  const data = await request('/supplier/orders/bulk-status', {
+    method: 'POST',
+    body: JSON.stringify({ orderIds, status }),
+  });
+  return data;
+}
+
 export async function fetchSupplierReturns() {
   const data = await request('/supplier/returns');
   return data.data;
@@ -602,6 +635,8 @@ export default {
   fetchSupplierAnalytics,
   downloadOrderInvoice,
   downloadShippingLabel,
+  downloadBatchShippingLabels,
+  bulkUpdateSupplierOrderStatus,
   fetchSupplierReturns,
   updateReturnStatus,
   fetchSupplierReviews,
