@@ -159,6 +159,22 @@ const PERMISSIONS_STORAGE_KEY = 'mshoppy_supplier_permissions';
  */
 export function getStoredSupplierSubRole() {
   try {
+    // 1. Sync from logged-in supplier user session object if available
+    const rawUser = localStorage.getItem('meesho_supplier_user') || localStorage.getItem('supplier');
+    if (rawUser) {
+      try {
+        const u = JSON.parse(rawUser);
+        if (u && u.supplierRole && SUPPLIER_ROLES[u.supplierRole]) {
+          const storedSubRole = localStorage.getItem(SUBROLE_STORAGE_KEY);
+          // If stored subrole is stale and user is an OWNER, heal localStorage immediately
+          if (!storedSubRole || (u.supplierRole === 'OWNER' && storedSubRole !== 'OWNER')) {
+            localStorage.setItem(SUBROLE_STORAGE_KEY, u.supplierRole);
+            return u.supplierRole;
+          }
+        }
+      } catch (_) {}
+    }
+
     const role = localStorage.getItem(SUBROLE_STORAGE_KEY);
     if (role && SUPPLIER_ROLES[role]) return role;
   } catch (_) {}
