@@ -132,6 +132,10 @@ export const verifySupplier = async (req, res, next) => {
         bankDetails: true,
         gstin: true,
         pan: true,
+        supplierRole: true,
+        permissions: true,
+        station: true,
+        parentSupplierId: true,
       },
     });
 
@@ -160,4 +164,58 @@ export const verifySupplier = async (req, res, next) => {
       details: error.message,
     });
   }
+};
+
+/**
+ * Strict Route-Level RBAC Permission Guard Middleware
+ * Verifies that the authenticated supplier/staff has the required permission in PostgreSQL.
+ * - OWNER & ADMIN: Full unrestricted access to all modules.
+ * - Staff members: Must have the specific permission in their `permissions` JSONB array.
+ * Zero mock fallbacks, 100% database backed.
+ */
+export const requireSupplierPermission = (requiredPermission) => {
+  return (req, res, next) => {
+    const user = req.user || req.supplier;
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: 'Unauthorized: Authentication required',
+      });
+    }
+
+    // 1. Super Admin or Store Owner (Admin) has unrestricted access to all modules
+    const userRole = (user.role || '').toUpperCase();
+    const supplierSubRole = (user.supplierRole || 'OWNER').toUpperCase();
+
+    if (userRole === 'ADMIN' || supplierSubRole === 'OWNER') {
+      return next();
+    }
+
+    // 2. Parse permissions from JSON/Array
+    let permissions = user.permissions;
+    if (typeof permissions === 'string') {
+      try {
+        permissions = JSON.parse(permissions);
+      } catch (_) {
+        permissions = [];
+      }
+    }
+
+    if (!Array.isArray(permissions)) {
+      permissions = [];
+    }
+
+    // 3. Check if required permission is active
+    if (permissions.includes(requiredPermission)) {
+      return next();
+    }
+
+    // 4. Otherwise reject with 403 Forbidden
+    return res.status(403).json({
+      success: false,
+      error: `Access Denied: You do not have permission to access the "${requiredPermission}" module.`,
+      requiredPermission,
+      currentRole: supplierSubRole,
+    });
+  };
 };

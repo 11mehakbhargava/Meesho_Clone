@@ -134,7 +134,19 @@ export const ROLE_PRESETS = {
  */
 export const getSupplierStaffList = async (req, res) => {
   try {
-    const currentSupplierId = req.supplier?.id || req.user?.id || req.supplierId;
+    const user = req.user || req.supplier || {};
+    const currentSupplierId = user.id || req.supplierId;
+    const isSuperAdmin = (user.role || '').toUpperCase() === 'ADMIN';
+    const storeOwnerId = user.parentSupplierId || currentSupplierId;
+
+    let whereClause = `WHERE role = 'SUPPLIER' AND is_deleted = false`;
+    const queryParams = [currentSupplierId || ''];
+
+    // Multi-Tenant Store Scoping: Store owners and staff see only their own store team
+    if (!isSuperAdmin && storeOwnerId) {
+      whereClause += ` AND (id = $2 OR parent_supplier_id = $2)`;
+      queryParams.push(storeOwnerId);
+    }
 
     const rows = await prisma.$queryRawUnsafe(`
       SELECT 
@@ -155,11 +167,11 @@ export const getSupplierStaffList = async (req, res) => {
         created_at AS "createdAt",
         parent_supplier_id AS "parentSupplierId"
       FROM profiles
-      WHERE role = 'SUPPLIER' AND is_deleted = false
+      ${whereClause}
       ORDER BY 
         CASE WHEN id = $1 THEN 0 ELSE 1 END,
         created_at DESC
-    `, currentSupplierId || '');
+    `, ...queryParams);
 
     const staff = rows.map((r) => {
       let perms = r.permissions;
@@ -185,7 +197,8 @@ export const getSupplierStaffList = async (req, res) => {
         tierLabel: r.tierLabel,
         rating: Number(r.rating) || 5.0,
         dateAdded: r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : '2026-01-01',
-        isCurrent: r.id === currentSupplierId
+        isCurrent: r.id === currentSupplierId,
+        parentSupplierId: r.parentSupplierId
       };
     });
 
@@ -273,6 +286,36 @@ export const updateSupplierStaffPermissions = async (req, res) => {
 
     if (!id) {
       return res.status(400).json({ success: false, error: 'Supplier ID is required' });
+    }
+
+    const user = req.user || req.supplier || {};
+    const currentSupplierId = user.id || req.supplierId;
+    const isSuperAdmin = (user.role || '').toUpperCase() === 'ADMIN';
+    const callerSubRole = (user.supplierRole || 'OWNER').toUpperCase();
+    const storeOwnerId = user.parentSupplierId || currentSupplierId;
+
+    // Only Store Owner or Super Admin can modify permissions
+    if (!isSuperAdmin && callerSubRole !== 'OWNER') {
+      return res.status(403).json({
+        success: false,
+        error: 'Access Denied: Only the Store Owner can modify staff permissions.'
+      });
+    }
+
+    // Multi-tenant check: Target profile must belong to this store
+    if (!isSuperAdmin && storeOwnerId) {
+      const targetCheck = await prisma.$queryRawUnsafe(`
+        SELECT id FROM profiles
+        WHERE id = $1 AND (id = $2 OR parent_supplier_id = $2)
+        LIMIT 1
+      `, id, storeOwnerId);
+
+      if (!targetCheck || targetCheck.length === 0) {
+        return res.status(403).json({
+          success: false,
+          error: 'Access Denied: You cannot modify permissions of a user outside your store.'
+        });
+      }
     }
 
     // Default permissions based on role if not explicitly provided
@@ -364,6 +407,18 @@ export const createSupplierStaff = async (req, res) => {
   try {
     const currentSupplier = req.supplier || req.user || {};
     const currentSupplierId = currentSupplier.id || req.supplierId;
+    const isSuperAdmin = (currentSupplier.role || '').toUpperCase() === 'ADMIN';
+    const callerSubRole = (currentSupplier.supplierRole || 'OWNER').toUpperCase();
+    const storeOwnerId = currentSupplier.parentSupplierId || currentSupplierId;
+
+    // Only Store Owner or Super Admin can create staff accounts
+    if (!isSuperAdmin && callerSubRole !== 'OWNER') {
+      return res.status(403).json({
+        success: false,
+        error: 'Access Denied: Only the Store Owner can add or invite store team members.'
+      });
+    }
+
     const { name, email, phone, role, station, permissions } = req.body;
 
     if (!name || (!email && !phone)) {
@@ -379,8 +434,13 @@ export const createSupplierStaff = async (req, res) => {
       assignedPermissions = ROLE_PRESETS[assignedRole]?.permissions || ROLE_PRESETS.DISPATCH_STAFF.permissions;
     }
 
-    const cleanEmail = email ? email.trim().toLowerCase() : `${name.toLowerCase().replace(/[^a-z0-9]/g, '')}.${Date.now()}@supplier.meesho`;
-    const cleanPhone = phone ? phone.trim().replace(/[^0-9]/g, '') : null;
+    const cleanEmail = email && typeof email === 'string' && email.trim()
+      ? email.trim().toLowerCase()
+      : `${name.toLowerCase().replace(/[^a-z0-9]/g, '')}.${Date.now()}@supplier.meesho`;
+
+    const cleanPhone = phone && typeof phone === 'string' && phone.trim().replace(/[^0-9]/g, '').length > 0
+      ? phone.trim().replace(/[^0-9]/g, '')
+      : null;
 
     // Check if a profile with this phone or email already exists in PostgreSQL
     const existingProfiles = await prisma.$queryRawUnsafe(`
@@ -395,7 +455,7 @@ export const createSupplierStaff = async (req, res) => {
       const existing = existingProfiles[0];
 
       // If user tries to add their own current account
-      if (existing.id === currentSupplierId) {
+      if (existing.id === currentSupplierId || existing.id === storeOwnerId) {
         return res.status(400).json({
           success: false,
           error: 'You cannot add your own Store Owner account as staff. Store Owner already has full access across all 12 modules.'
@@ -405,17 +465,20 @@ export const createSupplierStaff = async (req, res) => {
       // Seamlessly link and update the existing profile with the new staff role and permissions
       await prisma.$executeRawUnsafe(`
         UPDATE profiles
-        SET supplier_role = $1,
+        SET role = 'SUPPLIER',
+            supplier_role = $1,
             permissions = $2::jsonb,
             station = $3,
             parent_supplier_id = $4,
+            is_active = true,
+            is_deleted = false,
             updated_at = NOW()
         WHERE id = $5
       `,
         assignedRole,
         JSON.stringify(assignedPermissions),
         station ? station.trim() : 'Warehouse Station 1',
-        currentSupplierId,
+        storeOwnerId,
         existing.id
       );
 
@@ -432,7 +495,8 @@ export const createSupplierStaff = async (req, res) => {
           station: station ? station.trim() : 'Warehouse Station 1',
           permissions: assignedPermissions,
           status: 'ACTIVE',
-          dateAdded: new Date().toISOString().split('T')[0]
+          dateAdded: new Date().toISOString().split('T')[0],
+          parentSupplierId: storeOwnerId
         }
       });
     }
@@ -467,7 +531,7 @@ export const createSupplierStaff = async (req, res) => {
       assignedRole,
       JSON.stringify(assignedPermissions),
       station ? station.trim() : 'Warehouse Station 1',
-      currentSupplierId
+      storeOwnerId
     );
 
     return res.status(201).json({
@@ -483,7 +547,8 @@ export const createSupplierStaff = async (req, res) => {
         station: station ? station.trim() : 'Warehouse Station 1',
         permissions: assignedPermissions,
         status: 'ACTIVE',
-        dateAdded: new Date().toISOString().split('T')[0]
+        dateAdded: new Date().toISOString().split('T')[0],
+        parentSupplierId: storeOwnerId
       }
     });
   } catch (err) {
@@ -504,12 +569,41 @@ export const deleteSupplierStaff = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const currentSupplierId = req.supplier?.id || req.user?.id || req.supplierId;
-    if (id === currentSupplierId) {
+    const user = req.user || req.supplier || {};
+    const currentSupplierId = user.id || req.supplierId;
+    const isSuperAdmin = (user.role || '').toUpperCase() === 'ADMIN';
+    const callerSubRole = (user.supplierRole || 'OWNER').toUpperCase();
+    const storeOwnerId = user.parentSupplierId || currentSupplierId;
+
+    // Only Store Owner or Super Admin can delete staff
+    if (!isSuperAdmin && callerSubRole !== 'OWNER') {
+      return res.status(403).json({
+        success: false,
+        error: 'Access Denied: Only the Store Owner can remove staff members.'
+      });
+    }
+
+    if (id === currentSupplierId || id === storeOwnerId) {
       return res.status(400).json({
         success: false,
         error: 'Cannot delete the primary Store Owner account'
       });
+    }
+
+    // Multi-tenant check: Target profile must belong to this store
+    if (!isSuperAdmin && storeOwnerId) {
+      const targetCheck = await prisma.$queryRawUnsafe(`
+        SELECT id FROM profiles
+        WHERE id = $1 AND parent_supplier_id = $2
+        LIMIT 1
+      `, id, storeOwnerId);
+
+      if (!targetCheck || targetCheck.length === 0) {
+        return res.status(403).json({
+          success: false,
+          error: 'Access Denied: You cannot delete a staff member outside your store.'
+        });
+      }
     }
 
     await prisma.$executeRawUnsafe(`

@@ -183,6 +183,7 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
   const [savingId, setSavingId] = useState(null);
   const [staffList, setStaffList] = useState([]);
   const [currentSupplierId, setCurrentSupplierId] = useState('');
+  const isOwner = activeRole === 'OWNER';
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -569,14 +570,21 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                 <span>Refresh</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setShowInviteModal(true)}
-                className="px-4 py-2 rounded-xl bg-[#b7004d] hover:bg-[#92003d] text-white font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-xs"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Add Team Member</span>
-              </button>
+              {isOwner ? (
+                <button
+                  type="button"
+                  onClick={() => setShowInviteModal(true)}
+                  className="px-4 py-2 rounded-xl bg-[#b7004d] hover:bg-[#92003d] text-white font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-xs"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Add Team Member</span>
+                </button>
+              ) : (
+                <span className="px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 font-semibold text-xs flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Staff View (Read-Only)</span>
+                </span>
+              )}
             </div>
           </div>
 
@@ -733,7 +741,7 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                       className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs active:scale-95"
                     >
                       <Sliders className="w-3.5 h-3.5 text-pink-400" />
-                      <span>Configure Permissions</span>
+                      <span>{isOwner ? 'Configure Permissions' : 'View Permissions'}</span>
                     </button>
                   </div>
                 </div>
@@ -1094,6 +1102,15 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
 
             {/* Modal Body: Scrollable */}
             <div className="p-5 sm:p-6 overflow-y-auto space-y-6 text-xs">
+              {!isOwner && (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-amber-900 text-xs flex items-center gap-2.5">
+                  <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span className="font-medium">
+                    <strong>Staff View Mode (Read-Only):</strong> Only the primary Store Owner (Admin) can modify roles, permissions, or workstation allocations.
+                  </span>
+                </div>
+              )}
+
               {/* Preset Quick Select */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -1101,23 +1118,25 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                     <Sparkles className="w-3.5 h-3.5 text-pink-600" />
                     <span>Quick Role Preset:</span>
                   </label>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleSelectAllPerms}
-                      className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
-                    >
-                      Check All (12)
-                    </button>
-                    <span className="text-slate-300">•</span>
-                    <button
-                      type="button"
-                      onClick={handleDeselectAllPerms}
-                      className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
-                    >
-                      Deselect All
-                    </button>
-                  </div>
+                  {isOwner && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllPerms}
+                        className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                      >
+                        Check All (12)
+                      </button>
+                      <span className="text-slate-300">•</span>
+                      <button
+                        type="button"
+                        onClick={handleDeselectAllPerms}
+                        className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Deselect All
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1154,8 +1173,11 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                   type="text"
                   value={modalStation}
                   onChange={(e) => setModalStation(e.target.value)}
+                  disabled={!isOwner}
                   placeholder="e.g. Surat Main Office & Dispatch Bay 2"
-                  className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-pink-500 font-medium"
+                  className={`w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-pink-500 font-medium ${
+                    !isOwner ? 'bg-slate-100 cursor-not-allowed text-slate-500' : ''
+                  }`}
                 />
               </div>
 
@@ -1175,8 +1197,10 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                     return (
                       <div
                         key={perm.id}
-                        onClick={() => handleTogglePermission(perm.id)}
-                        className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-start gap-3 select-none ${
+                        onClick={() => isOwner && handleTogglePermission(perm.id)}
+                        className={`p-3 rounded-2xl border transition-all flex items-start gap-3 select-none ${
+                          isOwner ? 'cursor-pointer' : 'cursor-default'
+                        } ${
                           isGranted
                             ? 'bg-pink-50/50 border-pink-300 shadow-2xs'
                             : 'bg-white border-slate-200/80 hover:border-slate-300 opacity-75'
@@ -1185,8 +1209,9 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                         <input
                           type="checkbox"
                           checked={isGranted}
-                          onChange={() => {}}
-                          className="mt-0.5 w-4 h-4 rounded text-pink-600 focus:ring-pink-500 accent-pink-600 cursor-pointer"
+                          disabled={!isOwner}
+                          onChange={() => isOwner && handleTogglePermission(perm.id)}
+                          className="mt-0.5 w-4 h-4 rounded text-pink-600 focus:ring-pink-500 accent-pink-600 cursor-pointer disabled:cursor-default"
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
@@ -1213,27 +1238,29 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                 onClick={() => setSelectedMember(null)}
                 className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 font-bold text-xs cursor-pointer transition"
               >
-                Cancel
+                {isOwner ? 'Cancel' : 'Close'}
               </button>
 
-              <button
-                type="button"
-                onClick={handleSavePermissions}
-                disabled={savingId === selectedMember.id}
-                className="px-5 py-2.5 rounded-xl bg-[#b7004d] hover:bg-[#92003d] text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-md transition disabled:opacity-50"
-              >
-                {savingId === selectedMember.id ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Saving to Database...</span>
-                  </>
-                ) : (
-                  <>
-                    <Save className="w-3.5 h-3.5" />
-                    <span>Save Permissions</span>
-                  </>
-                )}
-              </button>
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={handleSavePermissions}
+                  disabled={savingId === selectedMember.id}
+                  className="px-5 py-2.5 rounded-xl bg-[#b7004d] hover:bg-[#92003d] text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-md transition disabled:opacity-50"
+                >
+                  {savingId === selectedMember.id ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Saving to Database...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Save Permissions</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>
