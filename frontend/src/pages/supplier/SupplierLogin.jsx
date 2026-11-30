@@ -5,6 +5,7 @@ import { auth } from '../../utils/firebase';
 import { useDispatch } from 'react-redux';
 import { loginSuccess } from '../../redux/userSlice';
 import supplierApiService from '../../services/supplierApiService';
+import { setStoredSupplierSubRole, setStoredSupplierPermissions } from './supplierNavConfig';
 import { Eye, EyeOff } from 'lucide-react';
 
 export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
@@ -79,7 +80,22 @@ export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
     setErrorMessage('');
     try {
       // 1. Authenticate with Firebase Auth (matching adminLogin pattern)
-      const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      let userCredential = null;
+      try {
+        userCredential = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      } catch (authErr) {
+        // If staff was pre-authorized in database by Store Owner, initialize their Firebase user with this password!
+        if (authErr.code === 'auth/user-not-found' || authErr.code === 'auth/invalid-credential') {
+          try {
+            userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+          } catch (_) {
+            throw authErr;
+          }
+        } else {
+          throw authErr;
+        }
+      }
+
       const firebaseUser = userCredential.user;
       const idToken = await firebaseUser.getIdToken();
 
@@ -93,6 +109,14 @@ export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
       supplierApiService.saveAuthSession(idToken || firebaseUser.uid, res.user);
       dispatch(loginSuccess(res.user));
 
+      // 4. Sync Role & Permissions locally
+      if (res.user?.supplierRole) {
+        setStoredSupplierSubRole(res.user.supplierRole);
+      }
+      if (Array.isArray(res.user?.permissions)) {
+        setStoredSupplierPermissions(res.user.permissions);
+      }
+
       setSuccessMessage(`Welcome back, ${res.user?.fullName || res.user?.storeName || 'Supplier'}! Redirecting...`);
       setTimeout(() => {
         handleNav('/supplier/dashboard');
@@ -100,7 +124,7 @@ export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
     } catch (err) {
       console.error('Supplier login error:', err);
       if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
-        setErrorMessage('Invalid Email or Password. Please verify your credentials.');
+        setErrorMessage('Invalid Email or Password. Please verify your credentials or register your account.');
       } else if (err.code === 'auth/too-many-requests') {
         setErrorMessage('Too many failed attempts. Please try again after a few minutes.');
       } else {
@@ -191,6 +215,14 @@ export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
       // 3. Save Session & Sync Redux Store
       supplierApiService.saveAuthSession(idToken || firebaseUser.uid, res.user);
       dispatch(loginSuccess(res.user));
+
+      // 4. Sync Role & Permissions locally
+      if (res.user?.supplierRole) {
+        setStoredSupplierSubRole(res.user.supplierRole);
+      }
+      if (Array.isArray(res.user?.permissions)) {
+        setStoredSupplierPermissions(res.user.permissions);
+      }
 
       setSuccessMessage('🎉 Congratulations! Your supplier account has been registered successfully. Redirecting...');
       setTimeout(() => {

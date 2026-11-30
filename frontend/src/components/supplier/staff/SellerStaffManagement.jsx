@@ -13,6 +13,7 @@ import {
   XCircle,
   Lock,
   Eye,
+  EyeOff,
   KeyRound,
   Building,
   Phone,
@@ -183,6 +184,7 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
   const [savingId, setSavingId] = useState(null);
   const [staffList, setStaffList] = useState([]);
   const [currentSupplierId, setCurrentSupplierId] = useState('');
+  const isOwner = activeRole === 'OWNER';
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -194,15 +196,22 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
   const [modalPermissions, setModalPermissions] = useState([]);
   const [modalStation, setModalStation] = useState('');
 
-  // Invite Staff Modal
+  // Invite Staff Modal & Credentials Slip
   const [showInviteModal, setShowInviteModal] = useState(false);
+  const [createdCredentials, setCreatedCredentials] = useState(null);
+  const [showAddPassword, setShowAddPassword] = useState(false);
   const [newStaff, setNewStaff] = useState({
     name: '',
     email: '',
     phone: '',
+    password: '',
     role: 'DISPATCH_STAFF',
     station: 'Warehouse Dispatch Bay'
   });
+
+  // Edit Staff Member Modal
+  const [editingMember, setEditingMember] = useState(null);
+  const [editForm, setEditForm] = useState({ name: '', phone: '', station: '' });
 
   // Sync prop changes
   useEffect(() => {
@@ -362,6 +371,7 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
         name: newStaff.name.trim(),
         email: newStaff.email.trim(),
         phone: newStaff.phone.trim(),
+        password: newStaff.password.trim() || undefined,
         role: newStaff.role,
         station: newStaff.station.trim() || 'Warehouse Dispatch Bay',
         permissions: assignedPerms
@@ -372,10 +382,25 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
       if (res && res.success) {
         toast.success(`Staff member "${newStaff.name}" added to database!`);
         setShowInviteModal(false);
+
+        // Store credentials to display copyable slip
+        if (res.initialPassword) {
+          setCreatedCredentials({
+            name: res.staff?.name || newStaff.name.trim(),
+            email: res.staff?.email || newStaff.email.trim(),
+            phone: res.staff?.phone || newStaff.phone.trim(),
+            password: res.initialPassword,
+            role: ROLE_PRESET_MAP[newStaff.role]?.label || newStaff.role,
+            station: res.staff?.station || newStaff.station.trim() || 'Warehouse Dispatch Bay',
+            loginUrl: `${window.location.origin}/supplier/auth/login`
+          });
+        }
+
         setNewStaff({
           name: '',
           email: '',
           phone: '',
+          password: '',
           role: 'DISPATCH_STAFF',
           station: 'Warehouse Dispatch Bay'
         });
@@ -386,6 +411,62 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
     } catch (err) {
       console.error('Add staff error:', err);
       toast.error(err.message || 'Failed to add staff member');
+    }
+  };
+
+  // Toggle staff active/suspended status
+  const handleToggleStatus = async (id, nextActive) => {
+    try {
+      const res = await supplierApiService.toggleSupplierStaffStatus(id, nextActive);
+      if (res && res.success) {
+        toast.success(res.message);
+        setStaffList((prev) =>
+          prev.map((s) => (s.id === id ? { ...s, status: nextActive ? 'ACTIVE' : 'INACTIVE' } : s))
+        );
+      } else {
+        throw new Error(res?.error || 'Failed to update status');
+      }
+    } catch (err) {
+      toast.error('Failed to update status: ' + err.message);
+    }
+  };
+
+  // Open Edit Profile & Station Modal
+  const handleOpenEditModal = (member) => {
+    setEditingMember(member);
+    setEditForm({
+      name: member.name || '',
+      phone: member.phone && member.phone !== 'N/A' ? member.phone : '',
+      station: member.station || 'Warehouse Station 1'
+    });
+  };
+
+  // Save Edit Profile & Station Changes
+  const handleSaveEditProfile = async (e) => {
+    e.preventDefault();
+    if (!editingMember) return;
+    try {
+      const res = await supplierApiService.updateSupplierStaffProfile(editingMember.id, editForm);
+      if (res && res.success) {
+        toast.success('Staff details updated successfully!');
+        setStaffList((prev) =>
+          prev.map((s) =>
+            s.id === editingMember.id
+              ? {
+                  ...s,
+                  name: editForm.name.trim() || s.name,
+                  phone: editForm.phone.trim() || s.phone,
+                  station: editForm.station.trim() || s.station
+                }
+              : s
+          )
+        );
+        setEditingMember(null);
+      } else {
+        throw new Error(res?.error || 'Update failed');
+      }
+    } catch (err) {
+      toast.error(err.message || 'Failed to update staff member');
     }
   };
 
@@ -569,14 +650,21 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                 <span>Refresh</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setShowInviteModal(true)}
-                className="px-4 py-2 rounded-xl bg-[#b7004d] hover:bg-[#92003d] text-white font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-xs"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Add Team Member</span>
-              </button>
+              {isOwner ? (
+                <button
+                  type="button"
+                  onClick={() => setShowInviteModal(true)}
+                  className="px-4 py-2 rounded-xl bg-[#b7004d] hover:bg-[#92003d] text-white font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-xs"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Add Team Member</span>
+                </button>
+              ) : (
+                <span className="px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 font-semibold text-xs flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Staff View (Read-Only)</span>
+                </span>
+              )}
             </div>
           </div>
 
@@ -720,21 +808,51 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                     </div>
                   </div>
 
-                  {/* Action Buttons: Configure Permissions */}
-                  <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-emerald-600 font-bold flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      {member.status}
-                    </span>
+                  {/* Action Buttons: Status Toggle, Edit, Configure Permissions */}
+                  <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      {isOwner && !isCurrentUser ? (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleStatus(member.id, member.status !== 'ACTIVE')}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                            member.status === 'ACTIVE'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                              : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                          }`}
+                          title={member.status === 'ACTIVE' ? 'Click to Suspend staff access' : 'Click to Activate staff access'}
+                        >
+                          <span className={`w-2 h-2 rounded-full ${member.status === 'ACTIVE' ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                          <span>{member.status === 'ACTIVE' ? 'Active' : 'Suspended'}</span>
+                        </button>
+                      ) : (
+                        <span className={`text-[11px] font-bold flex items-center gap-1 ${member.status === 'ACTIVE' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                          <span className={`w-2 h-2 rounded-full ${member.status === 'ACTIVE' ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                          {member.status}
+                        </span>
+                      )}
+                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleOpenPermissionsModal(member)}
-                      className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs active:scale-95"
-                    >
-                      <Sliders className="w-3.5 h-3.5 text-pink-400" />
-                      <span>Configure Permissions</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {isOwner && !isCurrentUser && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditModal(member)}
+                          className="px-2.5 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1 transition cursor-pointer shadow-2xs"
+                          title="Edit Station & Name"
+                        >
+                          <span>Edit</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPermissionsModal(member)}
+                        className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs active:scale-95"
+                      >
+                        <Sliders className="w-3.5 h-3.5 text-pink-400" />
+                        <span>{isOwner ? 'Permissions' : 'View Permissions'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -1094,6 +1212,15 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
 
             {/* Modal Body: Scrollable */}
             <div className="p-5 sm:p-6 overflow-y-auto space-y-6 text-xs">
+              {!isOwner && (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-amber-900 text-xs flex items-center gap-2.5">
+                  <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span className="font-medium">
+                    <strong>Staff View Mode (Read-Only):</strong> Only the primary Store Owner (Admin) can modify roles, permissions, or workstation allocations.
+                  </span>
+                </div>
+              )}
+
               {/* Preset Quick Select */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -1101,23 +1228,25 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                     <Sparkles className="w-3.5 h-3.5 text-pink-600" />
                     <span>Quick Role Preset:</span>
                   </label>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleSelectAllPerms}
-                      className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
-                    >
-                      Check All (12)
-                    </button>
-                    <span className="text-slate-300">•</span>
-                    <button
-                      type="button"
-                      onClick={handleDeselectAllPerms}
-                      className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
-                    >
-                      Deselect All
-                    </button>
-                  </div>
+                  {isOwner && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllPerms}
+                        className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                      >
+                        Check All (12)
+                      </button>
+                      <span className="text-slate-300">•</span>
+                      <button
+                        type="button"
+                        onClick={handleDeselectAllPerms}
+                        className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Deselect All
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1154,8 +1283,11 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                   type="text"
                   value={modalStation}
                   onChange={(e) => setModalStation(e.target.value)}
+                  disabled={!isOwner}
                   placeholder="e.g. Surat Main Office & Dispatch Bay 2"
-                  className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-pink-500 font-medium"
+                  className={`w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-pink-500 font-medium ${
+                    !isOwner ? 'bg-slate-100 cursor-not-allowed text-slate-500' : ''
+                  }`}
                 />
               </div>
 
@@ -1175,8 +1307,10 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                     return (
                       <div
                         key={perm.id}
-                        onClick={() => handleTogglePermission(perm.id)}
-                        className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-start gap-3 select-none ${
+                        onClick={() => isOwner && handleTogglePermission(perm.id)}
+                        className={`p-3 rounded-2xl border transition-all flex items-start gap-3 select-none ${
+                          isOwner ? 'cursor-pointer' : 'cursor-default'
+                        } ${
                           isGranted
                             ? 'bg-pink-50/50 border-pink-300 shadow-2xs'
                             : 'bg-white border-slate-200/80 hover:border-slate-300 opacity-75'
@@ -1185,8 +1319,9 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                         <input
                           type="checkbox"
                           checked={isGranted}
-                          onChange={() => {}}
-                          className="mt-0.5 w-4 h-4 rounded text-pink-600 focus:ring-pink-500 accent-pink-600 cursor-pointer"
+                          disabled={!isOwner}
+                          onChange={() => isOwner && handleTogglePermission(perm.id)}
+                          className="mt-0.5 w-4 h-4 rounded text-pink-600 focus:ring-pink-500 accent-pink-600 cursor-pointer disabled:cursor-default"
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
@@ -1213,27 +1348,29 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                 onClick={() => setSelectedMember(null)}
                 className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 font-bold text-xs cursor-pointer transition"
               >
-                Cancel
+                {isOwner ? 'Cancel' : 'Close'}
               </button>
 
-              <button
-                type="button"
-                onClick={handleSavePermissions}
-                disabled={savingId === selectedMember.id}
-                className="px-5 py-2.5 rounded-xl bg-[#b7004d] hover:bg-[#92003d] text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-md transition disabled:opacity-50"
-              >
-                {savingId === selectedMember.id ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Saving to Database...</span>
-                  </>
-                ) : (
-                  <>
-                    <Save className="w-3.5 h-3.5" />
-                    <span>Save Permissions</span>
-                  </>
-                )}
-              </button>
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={handleSavePermissions}
+                  disabled={savingId === selectedMember.id}
+                  className="px-5 py-2.5 rounded-xl bg-[#b7004d] hover:bg-[#92003d] text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-md transition disabled:opacity-50"
+                >
+                  {savingId === selectedMember.id ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Saving to Database...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Save Permissions</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1335,6 +1472,45 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                 />
               </div>
 
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Initial Password (Min 6 chars)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prefix = (newStaff.name.trim().split(' ')[0] || 'Staff').replace(/[^a-zA-Z]/g, '') || 'Staff';
+                      const autoPass = `${prefix}@${Math.floor(1000 + Math.random() * 9000)}`;
+                      setNewStaff((prev) => ({ ...prev, password: autoPass }));
+                    }}
+                    className="text-[11px] font-bold text-pink-700 hover:underline cursor-pointer flex items-center gap-1"
+                  >
+                    <Sparkles className="w-3 h-3 text-pink-600" />
+                    <span>Auto-Generate</span>
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showAddPassword ? 'text' : 'password'}
+                    placeholder="Leave empty to auto-generate (e.g. Staff@1234)"
+                    value={newStaff.password || ''}
+                    onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })}
+                    className="w-full px-3.5 py-2.5 pr-10 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500 font-medium font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAddPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showAddPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p className="text-[10.5px] text-slate-400 mt-1">
+                  Staff will use this password to log in. You will receive a copyable credential card after creation.
+                </p>
+              </div>
+
               <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -1349,6 +1525,192 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>Create Staff Account</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          8. MODAL: STAFF LOGIN CREDENTIALS SLIP (COPY / WHATSAPP SHARE)
+      ========================================================================= */}
+      {createdCredentials && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-5 animate-in zoom-in-95">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-black text-xl shadow-2xs">
+                ✓
+              </div>
+              <div>
+                <h3 className="text-base font-black text-slate-900">Staff Account Ready!</h3>
+                <p className="text-[11px] text-slate-500">Share these login credentials with the staff member</p>
+              </div>
+            </div>
+
+            {/* Credentials Card Slip */}
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+              <div className="flex justify-between items-center py-1 border-b border-slate-200/60">
+                <span className="text-slate-500 font-medium">Staff Name:</span>
+                <span className="font-extrabold text-slate-900">{createdCredentials.name}</span>
+              </div>
+              <div className="flex justify-between items-center py-1 border-b border-slate-200/60">
+                <span className="text-slate-500 font-medium">Login Email:</span>
+                <span className="font-extrabold text-slate-900 font-mono text-[11px]">{createdCredentials.email}</span>
+              </div>
+              {createdCredentials.phone && (
+                <div className="flex justify-between items-center py-1 border-b border-slate-200/60">
+                  <span className="text-slate-500 font-medium">Mobile Phone:</span>
+                  <span className="font-extrabold text-slate-900 font-mono text-[11px]">{createdCredentials.phone}</span>
+                </div>
+              )}
+              <div className="flex justify-between items-center py-1 border-b border-slate-200/60">
+                <span className="text-slate-500 font-medium">Temporary Password:</span>
+                <span className="font-black text-pink-700 font-mono bg-pink-50 px-2.5 py-0.5 rounded-md border border-pink-200 text-xs">
+                  {createdCredentials.password}
+                </span>
+              </div>
+              <div className="flex justify-between items-center py-1 border-b border-slate-200/60">
+                <span className="text-slate-500 font-medium">Assigned Role:</span>
+                <span className="font-bold text-slate-800">{createdCredentials.role}</span>
+              </div>
+              <div className="flex justify-between items-center py-1">
+                <span className="text-slate-500 font-medium">Workstation:</span>
+                <span className="font-bold text-slate-800">{createdCredentials.station}</span>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const slipText =
+                    `*MSHOPPY SUPPLIER STAFF LOGIN*\n\n` +
+                    `👤 Name: ${createdCredentials.name}\n` +
+                    `📧 Email: ${createdCredentials.email}\n` +
+                    `🔑 Password: ${createdCredentials.password}\n` +
+                    `🚚 Role: ${createdCredentials.role}\n` +
+                    `📍 Station: ${createdCredentials.station}\n\n` +
+                    `🌐 Login URL: ${createdCredentials.loginUrl}`;
+                  navigator.clipboard.writeText(slipText);
+                  toast.success('Credentials copied to clipboard!');
+                }}
+                className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition shadow-xs active:scale-95"
+              >
+                <KeyRound className="w-4 h-4 text-pink-400" />
+                <span>Copy Credentials to Clipboard</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const slipText =
+                    `*MSHOPPY SUPPLIER STAFF LOGIN*\n\n` +
+                    `👤 Name: ${createdCredentials.name}\n` +
+                    `📧 Email: ${createdCredentials.email}\n` +
+                    `🔑 Password: ${createdCredentials.password}\n` +
+                    `🚚 Role: ${createdCredentials.role}\n` +
+                    `📍 Station: ${createdCredentials.station}\n\n` +
+                    `🌐 Login URL: ${createdCredentials.loginUrl}`;
+                  const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(slipText)}`;
+                  window.open(waUrl, '_blank');
+                }}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition shadow-xs active:scale-95"
+              >
+                <span>📱 Share on WhatsApp</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCreatedCredentials(null)}
+                className="w-full py-2 text-slate-500 hover:text-slate-800 font-semibold text-xs cursor-pointer text-center"
+              >
+                Done / Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          9. MODAL: EDIT STAFF MEMBER (NAME, PHONE, WORKSTATION)
+      ========================================================================= */}
+      {editingMember && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-5 animate-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold">
+                  <Sliders className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900">Edit Staff Member</h3>
+                  <p className="text-[11px] text-slate-500">Update full name, phone number, and bay</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingMember(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditProfile} className="space-y-4 text-xs">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editForm.name}
+                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500 font-medium"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Mobile Number
+                </label>
+                <input
+                  type="tel"
+                  placeholder="e.g. 9876543210"
+                  value={editForm.phone}
+                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500 font-medium"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Workstation / Bay
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Surat Main Office & Dispatch Bay 2"
+                  value={editForm.station}
+                  onChange={(e) => setEditForm({ ...editForm, station: e.target.value })}
+                  className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-pink-500 font-medium"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingMember(null)}
+                  className="px-4 py-2 border border-slate-300 rounded-xl text-slate-700 font-bold hover:bg-slate-50 transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-[#b7004d] hover:bg-[#92003d] text-white font-bold rounded-xl transition cursor-pointer shadow-xs active:scale-95"
+                >
+                  Save Changes
                 </button>
               </div>
             </form>

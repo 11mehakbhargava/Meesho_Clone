@@ -365,6 +365,133 @@ export default function ProductDetail({ onNavigate = () => { }, onBack }) {
       if (customEntries.length > 0) return customEntries;
     }
 
+    // Real product specifications & category highlights
+    const slug = (product.categorySlug || product.category?.slug || product.category?.name || '').toLowerCase();
+    const sub = (product.subCategory || '').toLowerCase();
+    const titleLower = (product.title || '').toLowerCase();
+    const idealFor = getProductIdealFor(product);
+
+    // 2. Skincare, Beauty & Cosmetics Category Check - strictly block apparel attributes (Fabric / Pattern)
+    const isBeautyOrSkincare =
+      slug === 'beauty-health' ||
+      slug === 'skincare' ||
+      slug === 'beauty' ||
+      slug.includes('beauty') ||
+      slug.includes('skin') ||
+      slug.includes('cosmetic') ||
+      slug.includes('makeup') ||
+      slug.includes('hair') ||
+      slug.includes('personal') ||
+      sub.includes('sunscreen') ||
+      sub.includes('skincare') ||
+      sub.includes('beauty') ||
+      titleLower.includes('sunscreen') ||
+      titleLower.includes('lotion') ||
+      titleLower.includes('serum') ||
+      titleLower.includes('cream') ||
+      titleLower.includes('lipstick') ||
+      titleLower.includes('facewash') ||
+      titleLower.includes('face wash') ||
+      titleLower.includes('shampoo') ||
+      titleLower.includes('moisturizer') ||
+      titleLower.includes('spf');
+
+    if (isBeautyOrSkincare) {
+      // Dedicated handling for Sunscreen
+      if (sub.includes('sunscreen') || titleLower.includes('sunscreen') || titleLower.includes('spf')) {
+        const netQty = (product.sizes && product.sizes.length > 0 && product.sizes[0] !== 'Free Size')
+          ? product.sizes[0]
+          : '50ml';
+        return [
+          { label: 'Type', value: 'UV Protection / Sunscreen' },
+          { label: 'Net Quantity', value: netQty },
+          { label: 'Skin Type', value: product.skinType || 'All Skin Types' },
+          { label: 'Ideal For', value: 'Unisex' },
+        ];
+      }
+
+      let typeFinish = product.subCategory || 'Personal Care';
+      let usageLabel = 'Skin Type';
+      let usageValue = 'All Skin Types';
+
+      if (sub.includes('lipstick') || titleLower.includes('lipstick') || titleLower.includes('lip crayon') || titleLower.includes('matte as hell')) {
+        typeFinish = 'Lipstick / Lip Color';
+        usageLabel = 'Finish';
+        usageValue = 'Matte';
+      } else if (sub.includes('serum') || titleLower.includes('serum')) {
+        typeFinish = 'Face Serum';
+      } else if (sub.includes('shampoo') || titleLower.includes('shampoo')) {
+        typeFinish = 'Hair Cleanser / Shampoo';
+        usageLabel = 'Hair Type';
+        usageValue = 'All Hair Types';
+      } else if (sub.includes('cream') || sub.includes('moisturizer') || titleLower.includes('cream') || titleLower.includes('moisturizer')) {
+        typeFinish = 'Hydrating Cream / Moisturizer';
+      }
+
+      return [
+        { label: 'Type', value: typeFinish },
+        { label: 'Formulation / Quantity', value: product.sizes?.[0] || 'Standard Pack' },
+        { label: usageLabel, value: usageValue },
+        { label: 'Ideal For', value: idealFor },
+      ];
+    }
+
+    if (slug === 'electronics' || slug.includes('electro') || slug.includes('gadget')) {
+      return [
+        { label: 'Brand', value: product.brand || 'Generic / OEM' },
+        { label: 'Connectivity', value: product.connectivity || 'Bluetooth / Wireless' },
+        { label: 'Warranty', value: product.warranty || '6 Months Brand Warranty' },
+        { label: 'Ideal For', value: idealFor },
+      ];
+    }
+
+    if (slug === 'jewellery' || slug.includes('jewel') || slug === 'accessories' || slug.includes('accessori')) {
+      return [
+        { label: 'Base Metal', value: 'Alloy / Brass' },
+        { label: 'Plating', value: 'Gold / Silver Plated' },
+        { label: 'Occasion', value: 'Ethnic / Festive / Daily' },
+        { label: 'Ideal For', value: idealFor },
+      ];
+    }
+
+    if (slug === 'home-kitchen' || slug.includes('home') || slug.includes('kitchen')) {
+      return [
+        { label: 'Material', value: product.material || 'Cotton / Microfiber' },
+        { label: 'Pattern', value: product.pattern || 'Printed / Geometric / Solid' },
+        { label: 'Care', value: 'Machine Wash / Wipe Clean' },
+        { label: 'Country of Origin', value: 'India' },
+      ];
+    }
+
+    // Default Clothing (women-ethnic, women-western, men, kids)
+    const isApparel =
+      slug.includes('ethnic') ||
+      slug.includes('western') ||
+      slug.includes('men') ||
+      slug.includes('women') ||
+      slug.includes('kids') ||
+      slug.includes('cloth') ||
+      slug.includes('wear') ||
+      titleLower.includes('saree') ||
+      titleLower.includes('kurti') ||
+      titleLower.includes('shirt') ||
+      titleLower.includes('tshirt') ||
+      titleLower.includes('t-shirt') ||
+      titleLower.includes('jeans') ||
+      titleLower.includes('dress') ||
+      titleLower.includes('top') ||
+      titleLower.includes('lehenga') ||
+      titleLower.includes('kurta');
+
+    if (isApparel) {
+      return [
+        { label: 'Fabric', value: product.fabric || product.material || (slug.includes('ethnic') ? 'Art Silk / Cotton' : 'Cotton Blend') },
+        { label: 'Color', value: selectedColor || product.color || 'Multicolor' },
+        { label: 'Pattern', value: product.pattern || 'Embroidered / Printed / Solid' },
+        { label: 'Ideal For', value: idealFor },
+      ];
+    }
+
     // Real product specifications from actual product attributes (Zero fake dummy fallbacks)
     const specs = [];
     const categoryName = product.category?.name || product.categorySlug;

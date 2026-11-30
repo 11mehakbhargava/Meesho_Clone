@@ -38,9 +38,11 @@ import {
   updateSupplierStaffPermissions,
   createSupplierStaff,
   deleteSupplierStaff,
+  toggleSupplierStaffStatus,
+  updateSupplierStaffProfile,
 } from '../controllers/supplier/supplierRbac.controller.js';
 import { uploadProductMedia } from '../middlewares/upload.middleware.js';
-import { verifySupplier } from '../middlewares/supplierAuth.middleware.js';
+import { verifySupplier, requireSupplierPermission } from '../middlewares/supplierAuth.middleware.js';
 
 const router = Router();
 
@@ -52,53 +54,54 @@ router.use(verifySupplier);
 
 // Profile & KYC Management
 router.get('/profile', getSupplierProfile);
-router.put('/profile', updateSupplierProfile);
-router.put('/profile/bank', updateBankDetails);
-router.put('/profile/gst', updateGstDetails);
+router.put('/profile', requireSupplierPermission('profile'), updateSupplierProfile);
+router.put('/profile/bank', requireSupplierPermission('profile'), updateBankDetails);
+router.put('/profile/gst', requireSupplierPermission('profile'), updateGstDetails);
 
 // Supplier KYC Application
-router.get('/kyc', getSupplierKyc);
-router.post('/kyc', submitSupplierKyc);
+router.get('/kyc', requireSupplierPermission('kyc'), getSupplierKyc);
+router.post('/kyc', requireSupplierPermission('kyc'), submitSupplierKyc);
 
 // Dashboard & Analytics
-router.get('/dashboard-stats', getDashboardStats);
-router.get('/finance-settlements', getSupplierSettlements);
-router.post('/finance-settlements/withdraw', requestSupplierPayout);
-router.post('/request-payout', requestSupplierPayout);
-router.get('/analytics', getSupplierAnalytics);
+router.get('/dashboard-stats', requireSupplierPermission('overview'), getDashboardStats);
+router.get('/finance-settlements', requireSupplierPermission('finance'), getSupplierSettlements);
+router.post('/finance-settlements/withdraw', requireSupplierPermission('finance'), requestSupplierPayout);
+router.get('/analytics', requireSupplierPermission('analytics'), getSupplierAnalytics);
 
 // Products / Catalog
-router.get('/products', getSupplierProducts);
-router.post('/products', uploadProductMedia.array('images', 8), addProduct);
-router.post('/products/bulk-upload', bulkUploadProducts);
-router.patch('/products/bulk', bulkUpdateProducts);
-router.post('/products/bulk-delete', bulkDeleteProducts);
-router.delete('/products/bulk', bulkDeleteProducts);
-router.put('/products/:id', uploadProductMedia.array('images', 8), updateProduct);
-router.delete('/products/:id', deleteProduct);
+router.get('/products', requireSupplierPermission('inventory'), getSupplierProducts);
+router.post('/products', requireSupplierPermission('add-product'), uploadProductMedia.array('images', 8), addProduct);
+router.post('/products/bulk-upload', requireSupplierPermission('add-product'), bulkUploadProducts);
+router.patch('/products/bulk', requireSupplierPermission('inventory'), bulkUpdateProducts);
+router.post('/products/bulk-delete', requireSupplierPermission('inventory'), bulkDeleteProducts);
+router.delete('/products/bulk', requireSupplierPermission('inventory'), bulkDeleteProducts);
+router.put('/products/:id', requireSupplierPermission('inventory'), uploadProductMedia.array('images', 8), updateProduct);
+router.delete('/products/:id', requireSupplierPermission('inventory'), deleteProduct);
 
-// Categories (Creation requires authenticated supplier)
-router.post('/categories', addCategory);
+// Categories (Creation requires authenticated supplier with add-product permission)
+router.post('/categories', requireSupplierPermission('add-product'), addCategory);
 
 // Orders & Fulfillment
-router.get('/orders', getSupplierOrders);
-router.patch('/orders/:id/status', updateOrderStatus);
-router.get('/orders/:id/invoice', downloadOrderInvoice);
-router.get('/orders/:id/shipping-label', downloadShippingLabel);
+router.get('/orders', requireSupplierPermission('orders'), getSupplierOrders);
+router.patch('/orders/:id/status', requireSupplierPermission('orders'), updateOrderStatus);
+router.get('/orders/:id/invoice', requireSupplierPermission('orders'), downloadOrderInvoice);
+router.get('/orders/:id/shipping-label', requireSupplierPermission('orders'), downloadShippingLabel);
 
 // Returns & RTO Hub
-router.get('/returns', getSupplierReturns);
-router.patch('/returns/:id/status', updateReturnStatus);
+router.get('/returns', requireSupplierPermission('returns'), getSupplierReturns);
+router.patch('/returns/:id/status', requireSupplierPermission('returns'), updateReturnStatus);
 
 // Product Reviews & Ratings (UGC & Feedback Hub)
-router.get('/reviews', getSupplierReviews);
-router.post('/reviews/:id/reply', replyToProductReview);
+router.get('/reviews', requireSupplierPermission('reviews'), getSupplierReviews);
+router.post('/reviews/:id/reply', requireSupplierPermission('reviews'), replyToProductReview);
 
 // Team & RBAC Permissions Hub (100% Database-Driven)
-router.get('/rbac/staff', getSupplierStaffList);
+router.get('/rbac/staff', requireSupplierPermission('staff'), getSupplierStaffList);
 router.get('/rbac/my-permissions', getMySupplierPermissions);
-router.put('/rbac/staff/:id/permissions', updateSupplierStaffPermissions);
-router.post('/rbac/staff', createSupplierStaff);
-router.delete('/rbac/staff/:id', deleteSupplierStaff);
+router.put('/rbac/staff/:id/permissions', requireSupplierPermission('staff'), updateSupplierStaffPermissions);
+router.post('/rbac/staff', requireSupplierPermission('staff'), createSupplierStaff);
+router.delete('/rbac/staff/:id', requireSupplierPermission('staff'), deleteSupplierStaff);
+router.patch('/rbac/staff/:id/status', requireSupplierPermission('staff'), toggleSupplierStaffStatus);
+router.put('/rbac/staff/:id', requireSupplierPermission('staff'), updateSupplierStaffProfile);
 
 export default router;
