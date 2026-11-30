@@ -212,12 +212,12 @@ export function setStoredSupplierPermissions(permissions) {
  */
 export function getSupplierMenuForRole(role = 'OWNER', customPermissions = null) {
   const perms = customPermissions || getStoredSupplierPermissions();
-  if (Array.isArray(perms) && perms.length > 0) {
-    const allowed = new Set([...perms, 'staff']);
-    return SUPPLIER_MENU.filter((item) => allowed.has(item.id));
-  }
   const roleConfig = SUPPLIER_ROLES[role] || SUPPLIER_ROLES.OWNER;
-  const allowed = new Set(roleConfig.allowedTabs);
+  const allowed = new Set(
+    Array.isArray(perms) && perms.length > 0
+      ? perms
+      : roleConfig.allowedTabs
+  );
 
   return SUPPLIER_MENU.map((item) => {
     if (item.id === 'overview') {
