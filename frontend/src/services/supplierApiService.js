@@ -341,6 +341,16 @@ export async function updateSupplierProduct(productId, updateData) {
   return data.data;
 }
 
+// Fast Inline Row-Level Stock Update (Stepper & Direct Input)
+export async function updateSupplierProductStock(productId, stockOrDelta) {
+  const payload = typeof stockOrDelta === 'object' ? stockOrDelta : { stock: Number(stockOrDelta) };
+  const data = await request(`/supplier/products/${productId}/stock`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return data;
+}
+
 // Delete Product
 export async function deleteSupplierProduct(productId) {
   return request(`/supplier/products/${productId}`, {
@@ -600,6 +610,14 @@ export async function updateSupplierStaffProfile(id, payload) {
   });
 }
 
+/**
+ * Fetch Live Staff Activity & Audit Trail for Store Owner
+ */
+export async function fetchSupplierAuditTrail(limit = 50) {
+  const data = await request(`/supplier/rbac/audit-trail?limit=${limit}`);
+  return data.logs || [];
+}
+
 export default {
   getAuthToken,
   getCurrentSupplier,
@@ -621,6 +639,7 @@ export default {
   fetchSupplierProducts,
   createSupplierProduct,
   updateSupplierProduct,
+  updateSupplierProductStock,
   deleteSupplierProduct,
   bulkUpdateSupplierProducts,
   bulkDeleteSupplierProducts,
@@ -648,4 +667,6 @@ export default {
   deleteSupplierStaff,
   toggleSupplierStaffStatus,
   updateSupplierStaffProfile,
+  fetchSupplierAuditTrail,
+  updateSupplierProductStock,
 };

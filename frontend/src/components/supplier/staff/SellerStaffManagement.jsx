@@ -213,6 +213,28 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
   const [editingMember, setEditingMember] = useState(null);
   const [editForm, setEditForm] = useState({ name: '', phone: '', station: '' });
 
+  // Staff Activity & Operational Audit Trail State
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [loadingAudit, setLoadingAudit] = useState(false);
+
+  const loadAuditLogs = async () => {
+    setLoadingAudit(true);
+    try {
+      const logs = await supplierApiService.fetchSupplierAuditTrail(50);
+      setAuditLogs(Array.isArray(logs) ? logs : []);
+    } catch (err) {
+      console.warn('Failed to load audit logs:', err);
+    } finally {
+      setLoadingAudit(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeViewTab === 'audit') {
+      loadAuditLogs();
+    }
+  }, [activeViewTab]);
+
   // Sync prop changes
   useEffect(() => {
     if (propRole && propRole !== activeRole) {
@@ -603,6 +625,18 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
           >
             <Info className="w-3.5 h-3.5" />
             <span>Supplier vs Dropshipper vs Logistics</span>
+          </button>
+
+          <button
+            onClick={() => setActiveViewTab('audit')}
+            className={`px-4 py-2 rounded-xl transition cursor-pointer flex items-center gap-2 ${
+              activeViewTab === 'audit'
+                ? 'bg-pink-600 text-white shadow-md font-bold'
+                : 'bg-white/10 text-slate-200 hover:bg-white/15'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>Staff Activity &amp; Audit Trail 📜</span>
           </button>
         </div>
       </div>
@@ -1177,6 +1211,179 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                 </tr>
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          5. TAB 4: STAFF ACTIVITY & OPERATIONAL AUDIT TRAIL (DATABASE BACKED)
+      ========================================================================= */}
+      {activeViewTab === 'audit' && (
+        <div className="space-y-6">
+          {/* Header & Controls */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-xl bg-pink-100 text-[#b7004d] flex items-center justify-center font-bold text-sm">
+                    📜
+                  </span>
+                  <h3 className="text-lg font-black text-slate-900">
+                    Store Staff Activity &amp; Audit Trail
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  Immutable audit records from PostgreSQL database (<code>store_audit_logs</code>). Track which staff member dispatched orders, adjusted inventory stock, or requested payouts.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 self-end sm:self-auto">
+                <button
+                  type="button"
+                  onClick={loadAuditLogs}
+                  disabled={loadingAudit}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-2 transition cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingAudit ? 'animate-spin' : ''}`} />
+                  <span>Refresh Feed</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Quick Stat Counter Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Recorded Logs</p>
+                <p className="text-xl font-black text-slate-900 mt-0.5">{auditLogs.length}</p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200/80">
+                <p className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">Order Dispatches</p>
+                <p className="text-xl font-black text-blue-900 mt-0.5">
+                  {auditLogs.filter((l) => l.resourceType === 'ORDER').length}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-purple-50/70 border border-purple-200/80">
+                <p className="text-[11px] font-bold text-purple-700 uppercase tracking-wider">Stock Adjustments</p>
+                <p className="text-xl font-black text-purple-900 mt-0.5">
+                  {auditLogs.filter((l) => l.resourceType === 'PRODUCT').length}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80">
+                <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">Finance &amp; Payouts</p>
+                <p className="text-xl font-black text-emerald-900 mt-0.5">
+                  {auditLogs.filter((l) => l.resourceType === 'FINANCE').length}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Audit Logs List */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-4">
+            <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+              <Activity className="w-4 h-4 text-pink-600" />
+              <span>Real-Time Store Activity Stream</span>
+            </h4>
+
+            {loadingAudit ? (
+              <div className="py-12 text-center space-y-3">
+                <RefreshCw className="w-8 h-8 text-pink-600 animate-spin mx-auto" />
+                <p className="text-xs font-bold text-slate-600">Loading audit trail from database...</p>
+              </div>
+            ) : auditLogs.length === 0 ? (
+              <div className="py-12 text-center space-y-3 border border-dashed border-slate-200 rounded-2xl p-8">
+                <History className="w-10 h-10 text-slate-300 mx-auto" />
+                <p className="text-sm font-bold text-slate-700">No staff activities recorded yet</p>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  When warehouse staff dispatches an order, adjusts stock in the inventory table, or the store owner requests a settlement payout, actions will appear here automatically with full timestamps and staff attribution.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {auditLogs.map((log) => {
+                  const roleConfig = ROLE_PRESET_MAP[log.staffRole] || ROLE_PRESET_MAP.OWNER;
+                  const isOrder = log.resourceType === 'ORDER';
+                  const isProduct = log.resourceType === 'PRODUCT';
+                  const isFinance = log.resourceType === 'FINANCE';
+
+                  const badgeColor = isOrder
+                    ? 'bg-blue-50 text-blue-800 border-blue-200'
+                    : isProduct
+                    ? 'bg-purple-50 text-purple-800 border-purple-200'
+                    : isFinance
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-slate-100 text-slate-800 border-slate-200';
+
+                  const parsedMeta = typeof log.metadata === 'string' ? JSON.parse(log.metadata || '{}') : log.metadata || {};
+
+                  return (
+                    <div key={log.id} className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-slate-50/50 rounded-xl px-2 transition">
+                      <div className="flex items-start gap-3">
+                        {/* Avatar */}
+                        <div className="w-9 h-9 rounded-xl bg-slate-900 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-xs">
+                          {(log.staffName || 'S').charAt(0).toUpperCase()}
+                        </div>
+
+                        {/* Details */}
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-xs text-slate-900">{log.staffName || 'Staff Member'}</span>
+                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${roleConfig.badgeClass}`}>
+                              {roleConfig.label}
+                            </span>
+                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${badgeColor}`}>
+                              {log.action}
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-slate-700 font-medium">
+                            {log.description}
+                          </p>
+
+                          {/* Metadata Badges */}
+                          {Object.keys(parsedMeta).length > 0 && (
+                            <div className="flex items-center gap-2 flex-wrap pt-1 text-[11px]">
+                              {parsedMeta.delta !== undefined && (
+                                <span className={`font-mono font-bold px-2 py-0.5 rounded-md ${parsedMeta.delta > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+                                  {parsedMeta.delta > 0 ? `+${parsedMeta.delta}` : parsedMeta.delta} units (Now: {parsedMeta.newStock})
+                                </span>
+                              )}
+                              {parsedMeta.awb && (
+                                <span className="font-mono bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md border border-blue-200">
+                                  AWB: {parsedMeta.awb} ({parsedMeta.courier})
+                                </span>
+                              )}
+                              {parsedMeta.utr && (
+                                <span className="font-mono bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-md border border-emerald-200">
+                                  UTR: {parsedMeta.utr}
+                                </span>
+                              )}
+                              {parsedMeta.amount && (
+                                <span className="font-semibold text-slate-600">
+                                  Amount: ₹{Number(parsedMeta.amount).toLocaleString('en-IN')}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Timestamp */}
+                      <div className="text-right shrink-0 sm:self-start">
+                        <span className="text-[11px] font-semibold text-slate-400 flex items-center gap-1 sm:justify-end">
+                          <Clock className="w-3 h-3" />
+                          {log.createdAt ? new Date(log.createdAt).toLocaleString('en-IN', {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          }) : 'Just now'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

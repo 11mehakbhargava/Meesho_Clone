@@ -1,6 +1,7 @@
 import prisma from '../../config/prisma.js';
 import bcrypt from 'bcryptjs';
 import { auth as firebaseAuth } from '../../config/firebaseAdmin.js';
+import { getStoreAuditLogs } from '../../utils/storeAudit.util.js';
 
 export const ALL_SUPPLIER_PERMISSIONS = [
   {
@@ -273,6 +274,28 @@ export const getMySupplierPermissions = async (req, res) => {
     });
   } catch (err) {
     console.error('getMySupplierPermissions error:', err);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+};
+
+/**
+ * GET /api/supplier/rbac/audit-trail
+ * Retrieves live audit trail of staff actions (Order dispatch, stock edits, payouts) for this store
+ */
+export const getSupplierAuditTrail = async (req, res) => {
+  try {
+    const storeId = req.supplierId || req.user?.id;
+    if (!storeId) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Supplier session missing' });
+    }
+    const limit = Number(req.query.limit) || 50;
+    const logs = await getStoreAuditLogs(storeId, limit);
+    return res.status(200).json({
+      success: true,
+      logs,
+    });
+  } catch (err) {
+    console.error('getSupplierAuditTrail error:', err);
     return res.status(500).json({ success: false, error: err.message });
   }
 };

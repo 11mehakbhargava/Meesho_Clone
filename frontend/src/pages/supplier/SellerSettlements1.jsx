@@ -477,15 +477,25 @@ export default function SellerSettlements1({ onNavigate, embedded = false, onNav
                           ₹{Number(item.netAmount || 0).toLocaleString('en-IN')}
                         </td>
                         <td className="py-3 px-4">
-                          <div className="text-slate-800 font-bold">{item.bankName}</div>
-                          <div className="flex items-center gap-1.5 mt-0.5">
-                            <span className="font-mono text-[10px] text-slate-400">{item.utrNumber}</span>
-                            {item.utrNumber && !item.utrNumber.includes('Awaiting') && (
+                          <div className="text-slate-900 font-bold">
+                            {item.destinationAccount || item.bankName}
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-1">
+                            {item.status === 'PAID' ? (
+                              <span className="font-mono text-[10px] font-bold bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded border border-emerald-200">
+                                {item.utrNumber}
+                              </span>
+                            ) : (
+                              <span className="font-mono text-[10px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded">
+                                {item.utrNumber}
+                              </span>
+                            )}
+                            {item.utrNumber && !item.utrNumber.includes('Awaiting') && !item.utrNumber.includes('Pending') && (
                               <button
                                 type="button"
                                 onClick={() => copyToClipboard(item.utrNumber, 'UTR Number')}
-                                className="text-slate-400 hover:text-slate-700 cursor-pointer"
-                                title="Copy UTR"
+                                className="text-slate-400 hover:text-slate-700 cursor-pointer p-0.5 rounded hover:bg-slate-100 transition"
+                                title="Copy Bank UTR Number"
                               >
                                 <Copy className="w-3 h-3" />
                               </button>
@@ -496,25 +506,50 @@ export default function SellerSettlements1({ onNavigate, embedded = false, onNav
                           {(() => {
                             const isPaid = item.status === 'PAID';
                             const isRejected = item.status === 'REJECTED';
+                            const isPending = item.lifecycleStage === 'PENDING';
+                            const step = item.lifecycleStep || (isPaid ? 3 : isRejected ? 0 : 2);
+
                             return (
-                              <span
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                                  isPaid
-                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              <div className="flex flex-col items-end gap-1">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold ${
+                                    isPaid
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : isRejected
+                                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                      : isPending
+                                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                      : 'bg-amber-50 text-amber-700 border border-amber-200 animate-pulse'
+                                  }`}
+                                >
+                                  {isPaid ? (
+                                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                  ) : isRejected ? (
+                                    <XCircle className="w-3 h-3 text-rose-600" />
+                                  ) : isPending ? (
+                                    <Clock className="w-3 h-3 text-indigo-600" />
+                                  ) : (
+                                    <RefreshCw className="w-3 h-3 text-amber-600 animate-spin" />
+                                  )}
+                                  {isPaid
+                                    ? `Credited to ${item.destinationAccount || 'Bank'}`
                                     : isRejected
-                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                    : 'bg-amber-50 text-amber-700 border border-amber-200 animate-pulse'
-                                }`}
-                              >
-                                {isPaid ? (
-                                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                ) : isRejected ? (
-                                  <XCircle className="w-3 h-3 text-rose-600" />
-                                ) : (
-                                  <Clock className="w-3 h-3 text-amber-600" />
+                                    ? 'Transfer Rejected'
+                                    : isPending
+                                    ? 'Payout Requested'
+                                    : 'Processing by Bank (IMPS)'}
+                                </span>
+
+                                {!isRejected && (
+                                  <div className="flex items-center gap-1 text-[9px] font-bold text-slate-400 mt-0.5">
+                                    <span className={step >= 1 ? 'text-indigo-600 font-black' : 'text-slate-300'}>Requested</span>
+                                    <span>➔</span>
+                                    <span className={step >= 2 ? 'text-amber-600 font-black' : 'text-slate-300'}>Processing</span>
+                                    <span>➔</span>
+                                    <span className={step >= 3 ? 'text-emerald-600 font-black' : 'text-slate-300'}>Credited</span>
+                                  </div>
                                 )}
-                                {isPaid ? 'Paid & Disbursed' : isRejected ? 'Rejected' : 'Admin Approval Pending ⏳'}
-                              </span>
+                              </div>
                             );
                           })()}
                         </td>

@@ -4,6 +4,7 @@ import {
   getSupplierProducts,
   addProduct,
   updateProduct,
+  updateProductStock,
   deleteProduct,
   bulkUpdateProducts,
   bulkDeleteProducts,
@@ -42,6 +43,7 @@ import {
   deleteSupplierStaff,
   toggleSupplierStaffStatus,
   updateSupplierStaffProfile,
+  getSupplierAuditTrail,
 } from '../controllers/supplier/supplierRbac.controller.js';
 import { uploadProductMedia } from '../middlewares/upload.middleware.js';
 import { verifySupplier, requireSupplierPermission } from '../middlewares/supplierAuth.middleware.js';
@@ -75,6 +77,7 @@ router.get('/products', requireSupplierPermission('inventory'), getSupplierProdu
 router.post('/products', requireSupplierPermission('add-product'), uploadProductMedia.array('images', 8), addProduct);
 router.post('/products/bulk-upload', requireSupplierPermission('add-product'), bulkUploadProducts);
 router.patch('/products/bulk', requireSupplierPermission('inventory'), bulkUpdateProducts);
+router.patch('/products/:id/stock', requireSupplierPermission('inventory'), updateProductStock);
 router.post('/products/bulk-delete', requireSupplierPermission('inventory'), bulkDeleteProducts);
 router.delete('/products/bulk', requireSupplierPermission('inventory'), bulkDeleteProducts);
 router.put('/products/:id', requireSupplierPermission('inventory'), uploadProductMedia.array('images', 8), updateProduct);
@@ -102,6 +105,7 @@ router.post('/reviews/:id/reply', requireSupplierPermission('reviews'), replyToP
 
 // Team & RBAC Permissions Hub (100% Database-Driven)
 router.get('/rbac/staff', requireSupplierPermission('staff'), getSupplierStaffList);
+router.get('/rbac/audit-trail', requireSupplierPermission('staff'), getSupplierAuditTrail);
 router.get('/rbac/my-permissions', getMySupplierPermissions);
 router.put('/rbac/staff/:id/permissions', requireSupplierPermission('staff'), updateSupplierStaffPermissions);
 router.post('/rbac/staff', requireSupplierPermission('staff'), createSupplierStaff);

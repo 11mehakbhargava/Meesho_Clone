@@ -33,7 +33,9 @@ import {
   Image as ImageIcon,
   Download,
   Video,
-  Clock
+  Clock,
+  Plus,
+  Minus
 } from 'lucide-react';
 import { exportInventoryToCsv } from '../../utils/csvExport';
 import BulkCatalogUploadModal from '../../components/supplier/catalog/BulkCatalogUploadModal';
@@ -93,6 +95,89 @@ export default function SellerInventory1({ onNavigate, embedded = false, onNavig
   const [bulkPriceMode, setBulkPriceMode] = useState('SET'); // 'SET' | 'PERCENT_DISCOUNT' | 'FLAT_DISCOUNT'
   const [bulkPriceValue, setBulkPriceValue] = useState('');
   const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
+
+  // Inline Fast Stock Stepper States & Handlers
+  const [updatingStockId, setUpdatingStockId] = useState(null);
+  const [inlineStockInputs, setInlineStockInputs] = useState({});
+
+  // Fast row-level stock step (+1 / -1)
+  const handleFastStockStep = async (productId, currentStock, delta) => {
+    const targetStock = Math.max(0, currentStock + delta);
+    setUpdatingStockId(productId);
+
+    // Optimistic UI update
+    setProducts((prev) =>
+      prev.map((p) => (p.id === productId ? { ...p, stock: targetStock } : p))
+    );
+
+    try {
+      await supplierApiService.updateSupplierProductStock(productId, { delta });
+      toast.success(`Stock updated to ${targetStock} units`);
+    } catch (err) {
+      console.error('Fast stock step error:', err);
+      toast.error('Failed to update stock');
+      // Revert optimistic update
+      setProducts((prev) =>
+        prev.map((p) => (p.id === productId ? { ...p, stock: currentStock } : p))
+      );
+    } finally {
+      setUpdatingStockId(null);
+    }
+  };
+
+  // Direct numeric input change
+  const handleInlineStockInputChange = (productId, val) => {
+    setInlineStockInputs((prev) => ({ ...prev, [productId]: val }));
+  };
+
+  // Commit direct stock value on Blur or Enter
+  const handleInlineStockCommit = async (productId, originalStock) => {
+    const rawVal = inlineStockInputs[productId];
+    if (rawVal === undefined || rawVal === '') return;
+
+    const parsed = parseInt(rawVal, 10);
+    if (isNaN(parsed) || parsed < 0) {
+      setInlineStockInputs((prev) => {
+        const next = { ...prev };
+        delete next[productId];
+        return next;
+      });
+      return;
+    }
+
+    if (parsed === originalStock) {
+      setInlineStockInputs((prev) => {
+        const next = { ...prev };
+        delete next[productId];
+        return next;
+      });
+      return;
+    }
+
+    setUpdatingStockId(productId);
+    // Optimistic UI update
+    setProducts((prev) =>
+      prev.map((p) => (p.id === productId ? { ...p, stock: parsed } : p))
+    );
+    setInlineStockInputs((prev) => {
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+
+    try {
+      await supplierApiService.updateSupplierProductStock(productId, { stock: parsed });
+      toast.success(`Stock updated to ${parsed} units`);
+    } catch (err) {
+      console.error('Direct stock commit error:', err);
+      toast.error('Failed to update stock');
+      setProducts((prev) =>
+        prev.map((p) => (p.id === productId ? { ...p, stock: originalStock } : p))
+      );
+    } finally {
+      setUpdatingStockId(null);
+    }
+  };
 
   // Load real data from backend
   const loadInventory = useCallback(async (isRefresh = false) => {
@@ -883,17 +968,45 @@ export default function SellerInventory1({ onNavigate, embedded = false, onNavig
                         </td>
 
                         <td className="py-3.5 px-4 font-medium text-slate-700">
-                          <span
-                            className={`font-bold ${
-                              isOut
-                                ? 'text-rose-600'
-                                : isLow
-                                ? 'text-amber-600'
-                                : 'text-slate-900'
-                            }`}
-                          >
-                            {stock} units
-                          </span>
+                          {/* Inline Fast Stock Stepper */}
+                          <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-xl border border-slate-200/90 w-fit">
+                            <button
+                              type="button"
+                              disabled={updatingStockId === prod.id || stock <= 0}
+                              onClick={() => handleFastStockStep(prod.id, stock, -1)}
+                              className="w-6 h-6 rounded-lg bg-white hover:bg-slate-100 active:scale-90 text-slate-700 flex items-center justify-center font-black text-xs border border-slate-200 shadow-2xs transition disabled:opacity-40 cursor-pointer"
+                              title="Decrease stock by 1"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+
+                            <input
+                              type="number"
+                              min="0"
+                              value={inlineStockInputs[prod.id] !== undefined ? inlineStockInputs[prod.id] : stock}
+                              onChange={(e) => handleInlineStockInputChange(prod.id, e.target.value)}
+                              onBlur={() => handleInlineStockCommit(prod.id, stock)}
+                              onKeyDown={(e) => e.key === 'Enter' && handleInlineStockCommit(prod.id, stock)}
+                              className={`w-12 h-6 text-center font-mono font-bold text-xs rounded-md bg-white border outline-none transition ${
+                                isOut
+                                  ? 'text-rose-600 border-rose-300'
+                                  : isLow
+                                  ? 'text-amber-600 border-amber-300'
+                                  : 'text-slate-900 border-slate-200'
+                              } focus:ring-1 focus:ring-indigo-500`}
+                              title="Click to type exact stock quantity and press Enter"
+                            />
+
+                            <button
+                              type="button"
+                              disabled={updatingStockId === prod.id}
+                              onClick={() => handleFastStockStep(prod.id, stock, 1)}
+                              className="w-6 h-6 rounded-lg bg-white hover:bg-slate-100 active:scale-90 text-slate-700 flex items-center justify-center font-black text-xs border border-slate-200 shadow-2xs transition disabled:opacity-40 cursor-pointer"
+                              title="Increase stock by 1"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
                         </td>
 
                         <td className="py-3.5 px-4">
