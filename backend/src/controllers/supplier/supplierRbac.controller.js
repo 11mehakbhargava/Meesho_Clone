@@ -473,7 +473,7 @@ export const createSupplierStaff = async (req, res) => {
 
     // Check if a profile with this phone or email already exists in PostgreSQL
     const existingProfiles = await prisma.$queryRawUnsafe(`
-      SELECT id, full_name AS "fullName", email, phone, role, supplier_role AS "supplierRole", store_name AS "storeName"
+      SELECT id, full_name AS "fullName", email, phone, role, supplier_role AS "supplierRole", store_name AS "storeName", parent_supplier_id AS "parentSupplierId"
       FROM profiles
       WHERE (email IS NOT NULL AND LOWER(email) = LOWER($1))
          OR (phone IS NOT NULL AND phone = $2)
@@ -488,6 +488,22 @@ export const createSupplierStaff = async (req, res) => {
         return res.status(400).json({
           success: false,
           error: 'You cannot add your own Store Owner account as staff. Store Owner already has full access across all 12 modules.'
+        });
+      }
+
+      // Do NOT allow hijacking or demoting an existing independent Store Owner
+      if (existing.role === 'SUPPLIER' && (existing.supplierRole || 'OWNER').toUpperCase() === 'OWNER' && !existing.parentSupplierId) {
+        return res.status(400).json({
+          success: false,
+          error: `This mobile or email belongs to an independent Store Owner ("${existing.storeName || existing.fullName}"). A Store Owner cannot be converted into a staff member.`
+        });
+      }
+
+      // Do NOT allow linking a staff member belonging to another supplier store
+      if (existing.parentSupplierId && existing.parentSupplierId !== storeOwnerId) {
+        return res.status(400).json({
+          success: false,
+          error: 'This staff member is already assigned to another supplier store.'
         });
       }
 
