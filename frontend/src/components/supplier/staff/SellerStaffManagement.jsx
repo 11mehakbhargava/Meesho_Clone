@@ -724,7 +724,7 @@ export default function SellerStaffManagement({ currentSubRole: propRole, onRole
                             </h4>
                             {isCurrentUser && (
                               <span className="text-[10px] font-black text-pink-700 bg-pink-50 border border-pink-200 px-1.5 py-0.2 rounded-md">
-                                You (Admin)
+                                You ({member.role === 'OWNER' ? 'Owner' : 'Staff'})
                               </span>
                             )}
                           </div>
