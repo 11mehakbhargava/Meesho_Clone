@@ -158,15 +158,16 @@ export async function verifyOtp(phone, otp, name = '') {
   return data;
 }
 
-// Login Supplier (Firebase UID Based)
-export async function loginSupplier({ firebaseUid, email }) {
+// Login Supplier (PostgreSQL Database + Firebase UID Based)
+export async function loginSupplier({ firebaseUid, email, phone, password }) {
   const data = await request('/supplier/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ firebaseUid, email }),
+    body: JSON.stringify({ firebaseUid, email, phone, password }),
   });
 
-  if (data.user) {
-    saveAuthSession(firebaseUid, data.user, true);
+  const sessionToken = data.token || firebaseUid || data.user?.id;
+  if (data.user && sessionToken) {
+    saveAuthSession(sessionToken, data.user, true);
   }
   return data;
 }

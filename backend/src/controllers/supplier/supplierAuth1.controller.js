@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import bcrypt from 'bcryptjs';
 
 // 1. REGISTER SUPPLIER (Firebase UID Based with Pre-Authorized Staff Linking)
 export const registerSupplier = async (req, res) => {
@@ -79,11 +80,14 @@ export const registerSupplier = async (req, res) => {
 // 2. LOGIN SUPPLIER (Firebase UID Based with Pre-Authorized Staff Fallback)
 export const loginSupplier = async (req, res) => {
   try {
-    const { firebaseUid, email, phone } = req.body;
+    const { firebaseUid, email, phone, password } = req.body;
 
-    if (!firebaseUid && !email) {
-      return res.status(400).json({ error: "Missing Firebase Uid and Email" });
+    if (!firebaseUid && !email && !phone) {
+      return res.status(400).json({ success: false, error: "Missing Email, Phone, or Firebase Uid" });
     }
+
+    const cleanEmail = email && typeof email === 'string' ? email.trim().toLowerCase() : null;
+    const cleanPhone = phone && typeof phone === 'string' ? phone.trim().replace(/[^0-9]/g, '') : null;
 
     let profile = null;
 
@@ -94,69 +98,84 @@ export const loginSupplier = async (req, res) => {
     }
 
     // Fallback: If not found by Firebase UID, lookup by email (case-insensitive)
-    if (!profile && email) {
+    if (!profile && cleanEmail) {
       profile = await prisma.profile.findFirst({
-        where: { email: { equals: email.trim(), mode: 'insensitive' } }
+        where: { email: { equals: cleanEmail, mode: 'insensitive' } }
       });
-
-      // If user was created with a temporary ID (like staff_...), link to firebaseUid!
-      if (profile && firebaseUid && profile.id !== firebaseUid) {
-        try {
-          await prisma.$executeRawUnsafe(
-            `UPDATE profiles SET id = $1, is_active = true, updated_at = NOW() WHERE id = $2`,
-            firebaseUid,
-            profile.id
-          );
-          profile.id = firebaseUid;
-        } catch (linkErr) {
-          console.warn('Failed to update profile PK to firebaseUid:', linkErr.message);
-        }
-      }
     }
 
     // Fallback: If still not found, lookup by phone
-    if (!profile && phone) {
-      const cleanPhone = phone.trim().replace(/[^0-9]/g, '');
+    if (!profile && cleanPhone) {
       profile = await prisma.profile.findFirst({
         where: { phone: cleanPhone }
       });
-
-      if (profile && firebaseUid && profile.id !== firebaseUid) {
-        try {
-          await prisma.$executeRawUnsafe(
-            `UPDATE profiles SET id = $1, is_active = true, updated_at = NOW() WHERE id = $2`,
-            firebaseUid,
-            profile.id
-          );
-          profile.id = firebaseUid;
-        } catch (linkErr) {
-          console.warn('Failed to update profile PK to firebaseUid:', linkErr.message);
-        }
-      }
     }
 
     if (!profile) {
-      return res.status(404).json({ error: "Supplier profile not found in database. Please register as a supplier first or check your email." });
+      return res.status(404).json({
+        success: false,
+        error: "Supplier profile not found in database. Please register as a supplier first or check your email."
+      });
+    }
+
+    // Direct Database Password Verification (for Staff and Suppliers with passwordHash)
+    if (password) {
+      if (profile.passwordHash) {
+        const isPasswordValid = await bcrypt.compare(password, profile.passwordHash);
+        if (!isPasswordValid) {
+          return res.status(401).json({
+            success: false,
+            error: "Invalid Email or Password. Please verify your credentials or contact your Store Owner."
+          });
+        }
+      } else if (!firebaseUid) {
+        // User has no passwordHash in DB and didn't provide Firebase Auth verification
+        return res.status(400).json({
+          success: false,
+          needsFirebase: true,
+          error: "Please authenticate using your registered Firebase account."
+        });
+      }
+    }
+
+    // If user was created with a temporary ID (like staff_...), link to firebaseUid if provided!
+    if (profile && firebaseUid && profile.id !== firebaseUid && profile.id.startsWith('staff_')) {
+      try {
+        await prisma.$executeRawUnsafe(
+          `UPDATE profiles SET id = $1, is_active = true, updated_at = NOW() WHERE id = $2`,
+          firebaseUid,
+          profile.id
+        );
+        profile.id = firebaseUid;
+      } catch (linkErr) {
+        console.warn('Failed to update profile PK to firebaseUid:', linkErr.message);
+      }
     }
 
     if (profile.isDeleted === true || profile.isActive === false) {
       return res.status(403).json({
+        success: false,
         error: 'Account Suspended: Your supplier staff account has been deactivated by the Store Owner. Please contact your store administrator.',
         isSuspended: true,
       });
     }
 
     if (profile.role !== 'SUPPLIER' && profile.role !== 'ADMIN') {
-      return res.status(403).json({ error: 'Access Denied: Your role is not SUPPLIER' });
+      return res.status(403).json({
+        success: false,
+        error: 'Access Denied: Your role is not SUPPLIER'
+      });
     }
 
     return res.status(200).json({
       success: true,
       message: 'Login Success',
+      token: profile.id,
       user: profile
     });
 
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    console.error('loginSupplier error:', error);
+    return res.status(500).json({ success: false, error: error.message });
   }
 };

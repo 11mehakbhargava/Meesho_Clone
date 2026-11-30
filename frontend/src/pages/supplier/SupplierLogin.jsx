@@ -79,34 +79,57 @@ export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
     setIsLoading(true);
     setErrorMessage('');
     try {
-      // 1. Authenticate with Firebase Auth (matching adminLogin pattern)
-      let userCredential = null;
+      let res = null;
+      let sessionToken = null;
+
+      // 1. Direct PostgreSQL Database Login (Primary for Staff & Pre-Authorized Suppliers)
       try {
-        userCredential = await signInWithEmailAndPassword(auth, cleanEmail, password);
-      } catch (authErr) {
-        // If staff was pre-authorized in database by Store Owner, initialize their Firebase user with this password!
-        if (authErr.code === 'auth/user-not-found' || authErr.code === 'auth/invalid-credential') {
-          try {
-            userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-          } catch (_) {
-            throw authErr;
-          }
-        } else {
-          throw authErr;
+        const dbRes = await supplierApiService.loginSupplier({
+          email: cleanEmail,
+          password: password,
+        });
+        if (dbRes && dbRes.success && dbRes.user) {
+          res = dbRes;
+          sessionToken = dbRes.token || dbRes.user.id;
+        }
+      } catch (dbErr) {
+        const msg = dbErr.message || '';
+        // If wrong password or suspended account in database, stop and notify user immediately
+        if (msg.includes('Invalid') || msg.includes('Suspended') || msg.includes('Access Denied')) {
+          throw dbErr;
         }
       }
 
-      const firebaseUser = userCredential.user;
-      const idToken = await firebaseUser.getIdToken();
+      // 2. If direct DB login didn't succeed (e.g. legacy Firebase-only account), fallback to Firebase Client Auth
+      if (!res) {
+        let userCredential = null;
+        try {
+          userCredential = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        } catch (authErr) {
+          if (authErr.code === 'auth/user-not-found' || authErr.code === 'auth/invalid-credential') {
+            try {
+              userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+            } catch (_) {
+              throw authErr;
+            }
+          } else {
+            throw authErr;
+          }
+        }
 
-      // 2. Fetch/Verify Supplier Profile from Database
-      const res = await supplierApiService.loginSupplier({
-        firebaseUid: firebaseUser.uid,
-        email: firebaseUser.email,
-      });
+        const firebaseUser = userCredential.user;
+        const idToken = await firebaseUser.getIdToken();
+
+        res = await supplierApiService.loginSupplier({
+          firebaseUid: firebaseUser.uid,
+          email: firebaseUser.email,
+          password: password,
+        });
+        sessionToken = idToken || firebaseUser.uid;
+      }
 
       // 3. Save Session & Sync Redux Store
-      supplierApiService.saveAuthSession(idToken || firebaseUser.uid, res.user);
+      supplierApiService.saveAuthSession(sessionToken || res.user.id, res.user);
       dispatch(loginSuccess(res.user));
 
       // 4. Sync Role & Permissions locally
@@ -231,7 +254,7 @@ export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
     } catch (err) {
       console.error('Supplier registration error:', err);
       if (err.code === 'auth/email-already-in-use') {
-        setErrorMessage('This email is already registered. Please login instead.');
+        setErrorMessage('This email is already registered. If you are a Store Team Member, please switch to the Login tab and enter your assigned password.');
       } else if (err.code === 'auth/weak-password') {
         setErrorMessage('Password is too weak. Please use at least 6 characters.');
       } else {
