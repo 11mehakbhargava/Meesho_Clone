@@ -17,7 +17,7 @@ export const SUPPLIER_ROLES = {
   OWNER: {
     id: 'OWNER',
     label: 'Store Owner (Admin)',
-    shortLabel: 'Owner',
+    shortLabel: 'Admin',
     badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
     description: 'Complete Access: Bank KYC, Financial Payouts, Staff Management, Orders & Catalog.',
     allowedTabs: [
