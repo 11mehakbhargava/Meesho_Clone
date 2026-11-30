@@ -1,4 +1,6 @@
 import prisma from '../../config/prisma.js';
+import bcrypt from 'bcryptjs';
+import { auth as firebaseAuth } from '../../config/firebaseAdmin.js';
 
 export const ALL_SUPPLIER_PERMISSIONS = [
   {
@@ -419,7 +421,7 @@ export const createSupplierStaff = async (req, res) => {
       });
     }
 
-    const { name, email, phone, role, station, permissions } = req.body;
+    const { name, email, phone, role, station, permissions, password } = req.body;
 
     if (!name || (!email && !phone)) {
       return res.status(400).json({
@@ -441,6 +443,33 @@ export const createSupplierStaff = async (req, res) => {
     const cleanPhone = phone && typeof phone === 'string' && phone.trim().replace(/[^0-9]/g, '').length > 0
       ? phone.trim().replace(/[^0-9]/g, '')
       : null;
+
+    // Secure Initial Password Generation or user-supplied password
+    const rawPassword = (password && typeof password === 'string' && password.trim().length >= 6)
+      ? password.trim()
+      : `${(name.trim().split(' ')[0] || 'Staff').replace(/[^a-zA-Z]/g, '') || 'Staff'}@${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const passwordHash = await bcrypt.hash(rawPassword, 10);
+
+    // If Firebase Admin Auth is active, provision Firebase account directly
+    if (firebaseAuth) {
+      try {
+        await firebaseAuth.createUser({
+          email: cleanEmail,
+          password: rawPassword,
+          displayName: name.trim()
+        });
+      } catch (fbErr) {
+        if (fbErr.code === 'auth/email-already-exists') {
+          try {
+            const existingFb = await firebaseAuth.getUserByEmail(cleanEmail);
+            if (existingFb?.uid) {
+              await firebaseAuth.updateUser(existingFb.uid, { password: rawPassword });
+            }
+          } catch (_) {}
+        }
+      }
+    }
 
     // Check if a profile with this phone or email already exists in PostgreSQL
     const existingProfiles = await prisma.$queryRawUnsafe(`
@@ -470,21 +499,24 @@ export const createSupplierStaff = async (req, res) => {
             permissions = $2::jsonb,
             station = $3,
             parent_supplier_id = $4,
+            password_hash = $5,
             is_active = true,
             is_deleted = false,
             updated_at = NOW()
-        WHERE id = $5
+        WHERE id = $6
       `,
         assignedRole,
         JSON.stringify(assignedPermissions),
         station ? station.trim() : 'Warehouse Station 1',
         storeOwnerId,
+        passwordHash,
         existing.id
       );
 
       return res.status(200).json({
         success: true,
         message: `User "${existing.fullName || name}" linked as staff member with ${ROLE_PRESETS[assignedRole]?.label || assignedRole} permissions`,
+        initialPassword: rawPassword,
         staff: {
           id: existing.id,
           name: existing.fullName || name.trim(),
@@ -511,6 +543,7 @@ export const createSupplierStaff = async (req, res) => {
         store_name,
         email,
         phone,
+        password_hash,
         role,
         supplier_role,
         permissions,
@@ -520,7 +553,7 @@ export const createSupplierStaff = async (req, res) => {
         created_at,
         updated_at
       ) VALUES (
-        $1, $2, $3, $4, $5, 'SUPPLIER', $6, $7::jsonb, $8, $9, true, NOW(), NOW()
+        $1, $2, $3, $4, $5, $6, 'SUPPLIER', $7, $8::jsonb, $9, $10, true, NOW(), NOW()
       )
     `,
       newId,
@@ -528,6 +561,7 @@ export const createSupplierStaff = async (req, res) => {
       currentSupplier.storeName || 'My Supplier Store',
       cleanEmail,
       cleanPhone,
+      passwordHash,
       assignedRole,
       JSON.stringify(assignedPermissions),
       station ? station.trim() : 'Warehouse Station 1',
@@ -537,6 +571,7 @@ export const createSupplierStaff = async (req, res) => {
     return res.status(201).json({
       success: true,
       message: `Staff member "${name}" added successfully`,
+      initialPassword: rawPassword,
       staff: {
         id: newId,
         name: name.trim(),
@@ -621,6 +656,171 @@ export const deleteSupplierStaff = async (req, res) => {
     return res.status(500).json({
       success: false,
       error: 'Failed to remove staff member',
+      details: err.message
+    });
+  }
+};
+
+/**
+ * PATCH /api/supplier/rbac/staff/:id/status
+ * Toggles a staff member's active/suspended status in PostgreSQL
+ */
+export const toggleSupplierStaffStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { isActive } = req.body;
+
+    if (typeof isActive !== 'boolean') {
+      return res.status(400).json({ success: false, error: 'isActive boolean flag is required' });
+    }
+
+    const user = req.user || req.supplier || {};
+    const currentSupplierId = user.id || req.supplierId;
+    const isSuperAdmin = (user.role || '').toUpperCase() === 'ADMIN';
+    const callerSubRole = (user.supplierRole || 'OWNER').toUpperCase();
+    const storeOwnerId = user.parentSupplierId || currentSupplierId;
+
+    // Only Store Owner or Super Admin can toggle staff status
+    if (!isSuperAdmin && callerSubRole !== 'OWNER') {
+      return res.status(403).json({
+        success: false,
+        error: 'Access Denied: Only the Store Owner can suspend or activate staff members.'
+      });
+    }
+
+    // Prevent suspending the primary Store Owner
+    if (id === currentSupplierId || id === storeOwnerId) {
+      return res.status(400).json({
+        success: false,
+        error: 'Cannot suspend the primary Store Owner account.'
+      });
+    }
+
+    // Multi-tenant check: Target profile must belong to this store
+    if (!isSuperAdmin && storeOwnerId) {
+      const targetCheck = await prisma.$queryRawUnsafe(`
+        SELECT id, full_name AS "fullName" FROM profiles
+        WHERE id = $1 AND parent_supplier_id = $2
+        LIMIT 1
+      `, id, storeOwnerId);
+
+      if (!targetCheck || targetCheck.length === 0) {
+        return res.status(403).json({
+          success: false,
+          error: 'Access Denied: You cannot modify the status of a staff member outside your store.'
+        });
+      }
+    }
+
+    await prisma.$executeRawUnsafe(`
+      UPDATE profiles
+      SET is_active = $1, updated_at = NOW()
+      WHERE id = $2
+    `, isActive, id);
+
+    return res.json({
+      success: true,
+      message: `Staff member account ${isActive ? 'activated' : 'suspended'} successfully.`,
+      isActive,
+      staffId: id
+    });
+  } catch (err) {
+    console.error('toggleSupplierStaffStatus error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to update staff status',
+      details: err.message
+    });
+  }
+};
+
+/**
+ * PUT /api/supplier/rbac/staff/:id
+ * Updates staff member's basic details (fullName, phone, station)
+ */
+export const updateSupplierStaffProfile = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { name, phone, station } = req.body;
+
+    const user = req.user || req.supplier || {};
+    const currentSupplierId = user.id || req.supplierId;
+    const isSuperAdmin = (user.role || '').toUpperCase() === 'ADMIN';
+    const callerSubRole = (user.supplierRole || 'OWNER').toUpperCase();
+    const storeOwnerId = user.parentSupplierId || currentSupplierId;
+
+    // Only Store Owner or Super Admin can edit staff
+    if (!isSuperAdmin && callerSubRole !== 'OWNER') {
+      return res.status(403).json({
+        success: false,
+        error: 'Access Denied: Only the Store Owner can edit staff member details.'
+      });
+    }
+
+    // Multi-tenant check: Target profile must belong to this store
+    if (!isSuperAdmin && storeOwnerId) {
+      const targetCheck = await prisma.$queryRawUnsafe(`
+        SELECT id FROM profiles
+        WHERE id = $1 AND (id = $2 OR parent_supplier_id = $2)
+        LIMIT 1
+      `, id, storeOwnerId);
+
+      if (!targetCheck || targetCheck.length === 0) {
+        return res.status(403).json({
+          success: false,
+          error: 'Access Denied: You cannot edit a staff member outside your store.'
+        });
+      }
+    }
+
+    const cleanPhone = phone && typeof phone === 'string' && phone.trim().replace(/[^0-9]/g, '').length > 0
+      ? phone.trim().replace(/[^0-9]/g, '')
+      : null;
+
+    if (cleanPhone) {
+      const phoneConflict = await prisma.$queryRawUnsafe(`
+        SELECT id FROM profiles
+        WHERE phone = $1 AND id != $2
+        LIMIT 1
+      `, cleanPhone, id);
+
+      if (phoneConflict && phoneConflict.length > 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Mobile phone number is already registered to another account.'
+        });
+      }
+    }
+
+    await prisma.$executeRawUnsafe(`
+      UPDATE profiles
+      SET full_name = COALESCE($1, full_name),
+          phone = COALESCE($2, phone),
+          station = COALESCE($3, station),
+          updated_at = NOW()
+      WHERE id = $4
+    `,
+      name && name.trim() ? name.trim() : null,
+      cleanPhone,
+      station && station.trim() ? station.trim() : null,
+      id
+    );
+
+    return res.json({
+      success: true,
+      message: 'Staff member details updated successfully.',
+      staff: {
+        id,
+        name: name ? name.trim() : undefined,
+        phone: cleanPhone,
+        station: station ? station.trim() : undefined
+      }
+    });
+  } catch (err) {
+    console.error('updateSupplierStaffProfile error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to update staff member details',
       details: err.message
     });
   }

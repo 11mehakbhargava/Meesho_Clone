@@ -136,6 +136,8 @@ export const verifySupplier = async (req, res, next) => {
         permissions: true,
         station: true,
         parentSupplierId: true,
+        isActive: true,
+        isDeleted: true,
       },
     });
 
@@ -143,6 +145,14 @@ export const verifySupplier = async (req, res, next) => {
       return res.status(404).json({
         success: false,
         error: 'Unauthorized: Supplier account does not exist in database. Please register first.',
+      });
+    }
+
+    if (profile.isDeleted === true || profile.isActive === false) {
+      return res.status(403).json({
+        success: false,
+        error: 'Account Suspended: Your supplier staff account has been deactivated by the Store Owner. Please contact your administrator.',
+        isSuspended: true,
       });
     }
 

@@ -546,6 +546,26 @@ export async function deleteSupplierStaff(id) {
   });
 }
 
+/**
+ * Toggle active/suspended status of a staff member
+ */
+export async function toggleSupplierStaffStatus(id, isActive) {
+  return request(`/supplier/rbac/staff/${id}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isActive }),
+  });
+}
+
+/**
+ * Update staff member's basic profile details (name, phone, station)
+ */
+export async function updateSupplierStaffProfile(id, payload) {
+  return request(`/supplier/rbac/staff/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
 export default {
   getAuthToken,
   getCurrentSupplier,
@@ -590,4 +610,6 @@ export default {
   updateSupplierStaffPermissions,
   createSupplierStaff,
   deleteSupplierStaff,
+  toggleSupplierStaffStatus,
+  updateSupplierStaffProfile,
 };

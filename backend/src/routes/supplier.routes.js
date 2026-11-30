@@ -38,6 +38,8 @@ import {
   updateSupplierStaffPermissions,
   createSupplierStaff,
   deleteSupplierStaff,
+  toggleSupplierStaffStatus,
+  updateSupplierStaffProfile,
 } from '../controllers/supplier/supplierRbac.controller.js';
 import { uploadProductMedia } from '../middlewares/upload.middleware.js';
 import { verifySupplier, requireSupplierPermission } from '../middlewares/supplierAuth.middleware.js';
@@ -99,5 +101,7 @@ router.get('/rbac/my-permissions', getMySupplierPermissions);
 router.put('/rbac/staff/:id/permissions', requireSupplierPermission('staff'), updateSupplierStaffPermissions);
 router.post('/rbac/staff', requireSupplierPermission('staff'), createSupplierStaff);
 router.delete('/rbac/staff/:id', requireSupplierPermission('staff'), deleteSupplierStaff);
+router.patch('/rbac/staff/:id/status', requireSupplierPermission('staff'), toggleSupplierStaffStatus);
+router.put('/rbac/staff/:id', requireSupplierPermission('staff'), updateSupplierStaffProfile);
 
 export default router;

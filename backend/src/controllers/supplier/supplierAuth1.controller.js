@@ -139,6 +139,13 @@ export const loginSupplier = async (req, res) => {
       return res.status(404).json({ error: "Supplier profile not found in database. Please register as a supplier first or check your email." });
     }
 
+    if (profile.isDeleted === true || profile.isActive === false) {
+      return res.status(403).json({
+        error: 'Account Suspended: Your supplier staff account has been deactivated by the Store Owner. Please contact your store administrator.',
+        isSuspended: true,
+      });
+    }
+
     if (profile.role !== 'SUPPLIER' && profile.role !== 'ADMIN') {
       return res.status(403).json({ error: 'Access Denied: Your role is not SUPPLIER' });
     }
