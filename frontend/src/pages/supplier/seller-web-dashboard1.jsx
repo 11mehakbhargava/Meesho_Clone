@@ -402,9 +402,12 @@ export default function SellerWebDashboard1({ onNavigate, onBack, initialTab }) 
       es.addEventListener('NEW_ORDER', (e) => {
         try {
           const payload = JSON.parse(e.data);
+          const ord = payload.order;
+          if (ord?.id) {
+            knownOrderIdsRef.current.add(ord.id);
+          }
           playOrderChime();
           loadDashboardData(false);
-          const ord = payload.order;
           const displayId = ord.displayId || String(ord.id).slice(-8).toUpperCase();
           const amt = Number(ord.totalAmount || 0).toLocaleString('en-IN');
           toast.success(

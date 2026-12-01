@@ -50,7 +50,7 @@ import {
   updateSupplierStaffProfile,
   getSupplierAuditTrail,
 } from '../controllers/supplier/supplierRbac.controller.js';
-import { uploadProductMedia } from '../middlewares/upload.middleware.js';
+import { uploadProductMedia, uploadSpfProofMedia } from '../middlewares/upload.middleware.js';
 import { verifySupplier, requireSupplierPermission } from '../middlewares/supplierAuth.middleware.js';
 
 const router = Router();
@@ -105,7 +105,7 @@ router.get('/orders/:id/shipping-label', requireSupplierPermission('orders'), do
 // Returns & RTO Hub & SPF Claims
 router.get('/returns', requireSupplierPermission('returns'), getSupplierReturns);
 router.patch('/returns/:id/status', requireSupplierPermission('returns'), updateReturnStatus);
-router.post('/returns/upload-proof', requireSupplierPermission('returns'), uploadProductMedia.array('proofs', 5), uploadReturnProofMedia);
+router.post('/returns/upload-proof', requireSupplierPermission('returns'), uploadSpfProofMedia.array('proofs', 5), uploadReturnProofMedia);
 router.post('/returns/spf-claims', requireSupplierPermission('returns'), submitSpfClaim);
 router.get('/returns/spf-claims', requireSupplierPermission('returns'), getSpfClaims);
 
