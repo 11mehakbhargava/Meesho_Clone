@@ -232,6 +232,25 @@ export async function getCategoryBySlug(slug) {
   }
 }
 
+export async function fetchCategoryAttributes(slug) {
+  if (!slug || slug === 'CUSTOM') return [];
+  const cacheKey = `cat_attr_${slug}`;
+  const cached = getCachedData(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/categories/${encodeURIComponent(slug)}/attributes`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const result = data?.attributes || [];
+    if (result && result.length > 0) setCachedData(cacheKey, result);
+    return result;
+  } catch (error) {
+    console.warn(`Failed to fetch category attributes for ${slug}:`, error);
+    return [];
+  }
+}
+
 export async function getBanners() {
   const cacheKey = 'banners';
   const cached = getCachedData(cacheKey);
@@ -694,6 +713,34 @@ export async function createOrder({ items, shippingAddress, paymentMethod, total
   } catch (error) {
     console.error('Failed to create order:', error);
     throw error;
+  }
+}
+
+export async function sendCodOtp({ email, phone, name }) {
+  try {
+    const res = await fetch(`${API_BASE_URL}/orders/send-cod-otp`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ email, phone, name }),
+    });
+    return await res.json();
+  } catch (error) {
+    console.error('Failed to send COD OTP:', error);
+    return { success: false, message: error.message };
+  }
+}
+
+export async function verifyCodOtp({ email, phone, otp }) {
+  try {
+    const res = await fetch(`${API_BASE_URL}/orders/verify-cod-otp`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ email, phone, otp }),
+    });
+    return await res.json();
+  } catch (error) {
+    console.error('Failed to verify COD OTP:', error);
+    return { success: false, message: error.message };
   }
 }
 

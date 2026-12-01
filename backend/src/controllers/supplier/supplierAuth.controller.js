@@ -31,6 +31,14 @@ const formatSupplierResponse = (user) => {
     followers: user.followers || '0',
     experienceYears: user.experienceYears || '1+',
     role: user.role || 'SUPPLIER',
+    supplierRole: user.supplierRole || 'OWNER',
+    parentSupplierId: user.parentSupplierId || null,
+    permissions: Array.isArray(user.permissions)
+      ? user.permissions
+      : typeof user.permissions === 'string'
+      ? JSON.parse(user.permissions || '[]')
+      : ['overview', 'inventory', 'orders', 'finance', 'dropship', 'returns', 'reviews', 'add-product', 'kyc', 'analytics', 'profile', 'staff'],
+    station: user.station || 'Main Office & Hub',
     bankDetails: bank,
     gstDetails: gst,
   };
@@ -42,9 +50,9 @@ const formatSupplierResponse = (user) => {
  */
 export const getSupplierProfile = async (req, res, next) => {
   try {
-    const supplierId = req.supplierId || req.user?.id || req.user?.uid;
+    const profileId = req.user?.id || req.supplierId || req.user?.uid;
 
-    if (!supplierId) {
+    if (!profileId) {
       return res.status(401).json({
         success: false,
         error: 'Unauthorized: Supplier ID not found in session',
@@ -52,7 +60,7 @@ export const getSupplierProfile = async (req, res, next) => {
     }
 
     const supplier = await prisma.profile.findUnique({
-      where: { id: supplierId },
+      where: { id: profileId },
     });
 
     if (!supplier) {

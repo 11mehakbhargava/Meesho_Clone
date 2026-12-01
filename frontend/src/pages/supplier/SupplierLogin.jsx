@@ -5,6 +5,7 @@ import { auth } from '../../utils/firebase';
 import { useDispatch } from 'react-redux';
 import { loginSuccess } from '../../redux/userSlice';
 import supplierApiService from '../../services/supplierApiService';
+import { setStoredSupplierSubRole, setStoredSupplierPermissions } from './supplierNavConfig';
 import { Eye, EyeOff } from 'lucide-react';
 
 export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
@@ -39,7 +40,7 @@ export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
     if (onBack) {
       onBack();
     } else {
-      handleNav('/seller-web-dashboard1');
+      handleNav('/supplier/dashboard');
     }
   };
 
@@ -48,7 +49,7 @@ export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
     setErrorMessage('');
     setSuccessMessage('');
     try {
-      window.history.replaceState(null, '', tab === 'register' ? '/supplier-register' : '/supplier-login');
+      window.history.replaceState(null, '', tab === 'register' ? '/supplier/auth/register' : '/supplier/auth/login');
     } catch {
       // Fallback
     }
@@ -78,29 +79,75 @@ export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
     setIsLoading(true);
     setErrorMessage('');
     try {
-      // 1. Authenticate with Firebase Auth (matching adminLogin pattern)
-      const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, password);
-      const firebaseUser = userCredential.user;
-      const idToken = await firebaseUser.getIdToken();
+      let res = null;
+      let sessionToken = null;
 
-      // 2. Fetch/Verify Supplier Profile from Database
-      const res = await supplierApiService.loginSupplier({
-        firebaseUid: firebaseUser.uid,
-        email: firebaseUser.email,
-      });
+      // 1. Direct PostgreSQL Database Login (Primary for Staff & Pre-Authorized Suppliers)
+      try {
+        const dbRes = await supplierApiService.loginSupplier({
+          email: cleanEmail,
+          password: password,
+        });
+        if (dbRes && dbRes.success && dbRes.user) {
+          res = dbRes;
+          sessionToken = dbRes.token || dbRes.user.id;
+        }
+      } catch (dbErr) {
+        const msg = dbErr.message || '';
+        // If wrong password or suspended account in database, stop and notify user immediately
+        if (msg.includes('Invalid') || msg.includes('Suspended') || msg.includes('Access Denied')) {
+          throw dbErr;
+        }
+      }
+
+      // 2. If direct DB login didn't succeed (e.g. legacy Firebase-only account), fallback to Firebase Client Auth
+      if (!res) {
+        let userCredential = null;
+        try {
+          userCredential = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        } catch (authErr) {
+          if (authErr.code === 'auth/user-not-found' || authErr.code === 'auth/invalid-credential') {
+            try {
+              userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+            } catch (_) {
+              throw authErr;
+            }
+          } else {
+            throw authErr;
+          }
+        }
+
+        const firebaseUser = userCredential.user;
+        const idToken = await firebaseUser.getIdToken();
+
+        res = await supplierApiService.loginSupplier({
+          firebaseUid: firebaseUser.uid,
+          email: firebaseUser.email,
+          password: password,
+        });
+        sessionToken = idToken || firebaseUser.uid;
+      }
 
       // 3. Save Session & Sync Redux Store
-      supplierApiService.saveAuthSession(idToken || firebaseUser.uid, res.user);
+      supplierApiService.saveAuthSession(sessionToken || res.user.id, res.user);
       dispatch(loginSuccess(res.user));
+
+      // 4. Sync Role & Permissions locally
+      if (res.user?.supplierRole) {
+        setStoredSupplierSubRole(res.user.supplierRole);
+      }
+      if (Array.isArray(res.user?.permissions)) {
+        setStoredSupplierPermissions(res.user.permissions);
+      }
 
       setSuccessMessage(`Welcome back, ${res.user?.fullName || res.user?.storeName || 'Supplier'}! Redirecting...`);
       setTimeout(() => {
-        handleNav('/seller-web-dashboard1');
+        handleNav('/supplier/dashboard');
       }, 700);
     } catch (err) {
       console.error('Supplier login error:', err);
       if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
-        setErrorMessage('Invalid Email or Password. Please verify your credentials.');
+        setErrorMessage('Invalid Email or Password. Please verify your credentials or register your account.');
       } else if (err.code === 'auth/too-many-requests') {
         setErrorMessage('Too many failed attempts. Please try again after a few minutes.');
       } else {
@@ -192,14 +239,22 @@ export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
       supplierApiService.saveAuthSession(idToken || firebaseUser.uid, res.user);
       dispatch(loginSuccess(res.user));
 
+      // 4. Sync Role & Permissions locally
+      if (res.user?.supplierRole) {
+        setStoredSupplierSubRole(res.user.supplierRole);
+      }
+      if (Array.isArray(res.user?.permissions)) {
+        setStoredSupplierPermissions(res.user.permissions);
+      }
+
       setSuccessMessage('🎉 Congratulations! Your supplier account has been registered successfully. Redirecting...');
       setTimeout(() => {
-        handleNav('/seller-web-dashboard1');
+        handleNav('/supplier/dashboard');
       }, 1000);
     } catch (err) {
       console.error('Supplier registration error:', err);
       if (err.code === 'auth/email-already-in-use') {
-        setErrorMessage('This email is already registered. Please login instead.');
+        setErrorMessage('This email is already registered. If you are a Store Team Member, please switch to the Login tab and enter your assigned password.');
       } else if (err.code === 'auth/weak-password') {
         setErrorMessage('Password is too weak. Please use at least 6 characters.');
       } else {
@@ -338,7 +393,7 @@ export default function SupplierLogin({ onNavigate, onBack, defaultTab }) {
                       if (onNavigate) {
                         onNavigate('/forgot-password');
                       } else {
-                        navigate('/forgot-password', { state: { from: '/supplier-login' } });
+                        navigate('/forgot-password', { state: { from: '/supplier/auth/login' } });
                       }
                     }}
                     className="text-xs text-[#9e003f] hover:text-[#7e0032] font-semibold hover:underline cursor-pointer transition"

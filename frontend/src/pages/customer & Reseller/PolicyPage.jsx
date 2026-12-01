@@ -1,151 +1,173 @@
-import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, ShieldCheck, Clock, FileText, ChevronRight } from 'lucide-react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { useParams, useSearchParams, useLocation, useNavigate, Link } from 'react-router-dom';
+import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { API_BASE } from '../../config/apiConfig';
 
+const POLICY_TITLES = {
+  'terms-and-conditions': 'Terms of Service',
+  'privacy-policy': 'Privacy Policy',
+  'return-and-refund-policy': 'Return & Refund Policy',
+  'shipping-policy': 'Shipping Policy',
+};
+
+const POLICY_TABS = [
+  { slug: 'terms-and-conditions', path: '/terms-and-conditions', label: 'Terms of Service' },
+  { slug: 'privacy-policy', path: '/privacy-policy', label: 'Privacy Policy' },
+  { slug: 'return-and-refund-policy', path: '/return-and-refund-policy', label: 'Return & Refund' },
+  { slug: 'shipping-policy', path: '/shipping-policy', label: 'Shipping Policy' }
+];
+
+function normalizeSlug(raw) {
+  if (!raw) return 'terms-and-conditions';
+  const clean = String(raw).toLowerCase().trim();
+  if (clean === 'terms' || clean === 'terms-of-service' || clean === 'tos') return 'terms-and-conditions';
+  if (clean === 'privacy' || clean === 'privacy-policy') return 'privacy-policy';
+  if (clean === 'return' || clean === 'returns' || clean === 'refund' || clean === 'refund-policy' || clean === 'return-and-refund') return 'return-and-refund-policy';
+  if (clean === 'shipping' || clean === 'shipping-policy' || clean === 'delivery') return 'shipping-policy';
+  return clean;
+}
+
 export default function PolicyPage() {
-  const { slug } = useParams();
+  const { slug: routeSlug } = useParams();
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
+
+  const targetSlug = useMemo(() => {
+    const path = (location.pathname || '').toLowerCase();
+    if (path.includes('privacy')) return 'privacy-policy';
+    if (path.includes('return') || path.includes('refund')) return 'return-and-refund-policy';
+    if (path.includes('shipping') || path.includes('delivery')) return 'shipping-policy';
+    if (path.includes('terms') || path.includes('condition')) return 'terms-and-conditions';
+    const querySlug = searchParams.get('slug') || searchParams.get('type');
+    return normalizeSlug(routeSlug || querySlug || 'terms-and-conditions');
+  }, [routeSlug, location.pathname, searchParams]);
+
+  const defaultTitle = POLICY_TITLES[targetSlug] || 'Policy Document';
   const [page, setPage] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
 
   useEffect(() => {
     let isMounted = true;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    async function fetchPolicy() {
+    async function fetchCmsContent() {
       try {
         setLoading(true);
-        setError(null);
-
-        const res = await fetch(`${API_BASE}/cms/${slug}`);
+        const res = await fetch(`${API_BASE}/cms/${targetSlug}`);
         const data = await res.json();
-
-        if (!res.ok || !data.success) {
-          throw new Error(data.error || 'Page not found');
-        }
-
-        if (isMounted) {
+        if (res.ok && data.success && data.page && isMounted) {
           setPage(data.page);
-          document.title = data.page.metaTitle || `${data.page.title} | Meesho Clone`;
+          document.title = data.page.metaTitle || `${data.page.title} | MShoppy`;
+        } else if (isMounted) {
+          setPage(null);
+          document.title = `${defaultTitle} | MShoppy`;
         }
-      } catch (err) {
-        if (isMounted) {
-          setError(err.message || 'Page not found');
-        }
+      } catch (_) {
+        if (isMounted) setPage(null);
       } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
+        if (isMounted) setLoading(false);
       }
     }
 
-    if (slug) {
-      fetchPolicy();
-    }
+    fetchCmsContent();
+    return () => { isMounted = false; };
+  }, [targetSlug, defaultTitle]);
 
-    return () => {
-      isMounted = false;
-    };
-  }, [slug]);
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-        <div className="text-center">
-          <div className="w-10 h-10 border-4 border-[#b7004d]/20 border-t-[#b7004d] rounded-full animate-spin mx-auto mb-3"></div>
-          <p className="text-sm font-medium text-gray-600">Loading document...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (error || !page) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-2xl shadow-sm border border-gray-200 p-8 text-center">
-          <div className="w-14 h-14 bg-red-50 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4">
-            <FileText className="w-7 h-7" />
-          </div>
-          <h1 className="text-xl font-bold text-gray-900 mb-2">Page Not Found</h1>
-          <p className="text-sm text-gray-600 mb-6">
-            The page you requested may be under review, unpublished, or the link might be broken.
-          </p>
-          <button
-            onClick={() => navigate('/user-home')}
-            className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#b7004d] text-white rounded-xl text-sm font-semibold hover:bg-[#9a0041] transition-all"
-          >
-            <ArrowLeft className="w-4 h-4" /> Return to Storefront
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const updatedDate = page.updatedAt
-    ? new Date(page.updatedAt).toLocaleDateString('en-IN', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric'
-      })
-    : 'Recently Updated';
+  const displayTitle = page?.title || defaultTitle;
 
   return (
-    <div className="min-h-screen bg-[#fafbfc] text-gray-800">
-      {/* ── TOP NAV BAR ─────────────────────────────────────── */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-gray-200 shadow-xs">
-        <div className="max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
+      {/* ── Top Header Bar ── */}
+      <header className="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 shadow-sm">
+        <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
           <button
+            type="button"
             onClick={() => navigate(-1)}
-            className="inline-flex items-center gap-2 text-sm font-medium text-gray-600 hover:text-gray-900 px-3 py-1.5 rounded-lg hover:bg-gray-100 transition-all"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white px-3 py-1.5 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" /> Back
           </button>
 
-          <Link to="/user-home" className="text-lg font-extrabold tracking-tight text-[#b7004d]">
-            meesho<span className="text-gray-900"> clone</span>
+          <Link to="/user-home" className="text-lg font-black tracking-tight text-[#b7004d]">
+            MShoppy<span className="text-xs font-medium text-slate-400 ml-1.5">Official</span>
           </Link>
 
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-100">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Verified Official</span>
-          </div>
+          <div className="w-16" />
         </div>
       </header>
 
-      {/* ── MAIN CONTENT CONTAINER ─────────────────────────── */}
-      <main className="max-w-4xl mx-auto px-4 py-8">
+      {/* ── MAIN CONTENT CONTAINER ── */}
+      <main className="max-w-5xl mx-auto px-4 py-8 flex-1 w-full">
         {/* Breadcrumbs */}
-        <nav className="flex items-center gap-2 text-xs text-gray-500 mb-6 font-medium">
-          <Link to="/user-home" className="hover:text-gray-800">Home</Link>
-          <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
-          <span className="text-gray-400">Policies & CMS</span>
-          <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
-          <span className="text-gray-800 font-semibold truncate max-w-[200px]">{page.title}</span>
+        <nav className="flex items-center gap-2 text-xs text-slate-400 mb-6 font-medium">
+          <Link to="/user-home" className="hover:text-white transition-colors">Home</Link>
+          <ChevronRight className="w-3.5 h-3.5 text-slate-600" />
+          <span className="text-slate-400">Policies &amp; Legal</span>
+          <ChevronRight className="w-3.5 h-3.5 text-slate-600" />
+          <span className="text-pink-400 font-semibold">{displayTitle}</span>
         </nav>
 
-        {/* Policy Document Card */}
-        <article className="bg-white rounded-3xl border border-gray-200/90 shadow-xs overflow-hidden">
+        {/* Quick Policy Switcher Tabs */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-3 mb-6 no-scrollbar">
+          {POLICY_TABS.map((tab) => {
+            const isActive = targetSlug === tab.slug;
+            return (
+              <button
+                key={tab.slug}
+                type="button"
+                onClick={() => navigate(tab.path)}
+                className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  isActive
+                    ? 'bg-[#b7004d] text-white shadow-lg shadow-pink-900/30'
+                    : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Document Card: Dynamic Live Content Managed from Admin CMS */}
+        <article className="bg-slate-900 rounded-3xl border border-slate-800 shadow-xl overflow-hidden">
           {/* Header Banner */}
-          <div className="bg-gradient-to-r from-pink-50/70 via-white to-purple-50/70 p-6 md:p-8 border-b border-gray-100">
-            <h1 className="text-2xl md:text-3xl font-extrabold text-gray-900 mb-3">
-              {page.title}
+          <div className="p-6 md:p-8 border-b border-slate-800">
+            <h1 className="text-2xl md:text-3xl font-extrabold text-white">
+              {displayTitle}
             </h1>
-            <div className="flex items-center gap-2 text-xs text-gray-500">
-              <Clock className="w-3.5 h-3.5" />
-              <span>Last updated: {updatedDate}</span>
-              <span>•</span>
-              <span className="font-mono text-gray-400">/p/{page.slug}</span>
-            </div>
           </div>
 
-          {/* HTML Policy Body */}
-          <div
-            className="p-6 md:p-8 prose prose-slate max-w-none prose-headings:font-bold prose-headings:text-gray-900 prose-p:text-gray-600 prose-p:leading-relaxed prose-li:text-gray-600"
-            dangerouslySetInnerHTML={{ __html: page.content }}
-          />
+          {/* Dynamic Content Managed Live via Admin CMS */}
+          <div className="p-6 md:p-10 min-h-[300px]">
+            {loading ? (
+              <div className="flex items-center justify-center py-16">
+                <div className="w-8 h-8 border-4 border-pink-500/20 border-t-pink-500 rounded-full animate-spin" />
+              </div>
+            ) : page?.content ? (
+              <div
+                className="text-slate-300 text-sm leading-relaxed space-y-4
+                  [&>h1]:text-xl [&>h1]:font-bold [&>h1]:text-white [&>h1]:mb-3
+                  [&>h2]:text-base [&>h2]:font-bold [&>h2]:text-white [&>h2]:pt-4 [&>h2]:pb-1 [&>h2]:border-b [&>h2]:border-slate-800
+                  [&>p]:text-slate-300 [&>p]:leading-relaxed
+                  [&>ul]:list-disc [&>ul]:pl-5 [&>ul]:space-y-1.5 [&>ul>li]:text-slate-300
+                  [&>ol]:list-decimal [&>ol]:pl-5 [&>ol]:space-y-1.5 [&>ol>li]:text-slate-300
+                  [&>a]:text-pink-400 hover:[&>a]:underline"
+                dangerouslySetInnerHTML={{ __html: page.content }}
+              />
+            ) : (
+              <div className="text-slate-500 text-sm py-12 text-center">
+                {/* Blank until Admin publishes content via Admin CMS */}
+              </div>
+            )}
+          </div>
         </article>
       </main>
+
+      {/* Footer Strip */}
+      <footer className="border-t border-slate-800/80 bg-slate-900 py-6 text-center text-xs text-slate-500">
+        <p>© {new Date().getFullYear()} MShoppy Technologies Pvt. Ltd. All rights reserved.</p>
+      </footer>
     </div>
   );
 }

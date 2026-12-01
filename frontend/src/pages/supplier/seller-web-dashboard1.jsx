@@ -2,21 +2,30 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import LogoutConfirmDialog from '../../components/ui/LogoutConfirmDialog';
-import supplierApiService, { clearAuthSession, getCurrentSupplier, fetchSupplierKyc } from '../../services/supplierApiService';
+import supplierApiService, { clearAuthSession, getCurrentSupplier, fetchSupplierKyc, getAuthToken } from '../../services/supplierApiService';
+import { API_BASE } from '../../config/apiConfig';
 import { auth } from '../../utils/firebase';
 import { signOut } from 'firebase/auth';
 import { toast } from 'sonner';
-import { playOrderChime } from '../../utils/orderSoundChime';
+import {
+  playOrderChime,
+  isSoundAlertEnabled,
+  setSoundAlertEnabled,
+  playTestChime,
+  subscribeChimeState
+} from '../../utils/orderSoundChime';
 
 import {
   SUPPLIER_MENU,
   SUPPLIER_ROLES,
   getStoredSupplierSubRole,
   setStoredSupplierSubRole,
+  getStoredSupplierPermissions,
+  setStoredSupplierPermissions,
   getSupplierMenuForRole,
   isTabAllowedForRole,
 } from './supplierNavConfig';
-import { Sparkles, ShieldAlert } from 'lucide-react';
+import { Sparkles, ShieldAlert, Volume2, VolumeX, Bell, Radio } from 'lucide-react';
 
 // Tab Components (Mounted inside the persistent DashboardLayout without flickers)
 import SupplierDashboardOverview from '../../components/supplier/dashboard/SupplierDashboardOverview';
@@ -111,14 +120,14 @@ export default function SellerWebDashboard1({ onNavigate, onBack, initialTab }) 
     const item = SUPPLIER_MENU.find((m) => m.id === tabId);
     const targetUrl =
       item?.path ||
-      (tabId === 'overview' ? '/seller-web-dashboard1' : `/seller-web-dashboard1?tab=${tabId}`);
+      (tabId === 'overview' ? '/supplier/dashboard' : `/supplier/dashboard?tab=${tabId}`);
     const currentFullUrl = window.location.pathname + window.location.search;
     if (currentFullUrl !== targetUrl) {
       window.history.pushState({ tab: tabId }, '', targetUrl);
     }
   }, []);
 
-  // React to sub-role change events across components/tabs
+  // React to sub-role and custom permissions change events across components/tabs
   useEffect(() => {
     const handleRoleChanged = (e) => {
       const nextRole = e?.detail || getStoredSupplierSubRole();
@@ -129,9 +138,41 @@ export default function SellerWebDashboard1({ onNavigate, onBack, initialTab }) 
         handleTabChange(allowed[0]);
       }
     };
+
+    const handlePermissionsChanged = (e) => {
+      const perms = e?.detail;
+      if (!isTabAllowedForRole(activeTab, currentSubRole, perms)) {
+        const firstAllowed = perms && perms.length > 0 ? perms[0] : 'overview';
+        handleTabChange(firstAllowed);
+      }
+    };
+
     window.addEventListener('supplier_subrole_changed', handleRoleChanged);
-    return () => window.removeEventListener('supplier_subrole_changed', handleRoleChanged);
-  }, [activeTab, handleTabChange]);
+    window.addEventListener('supplier_permissions_changed', handlePermissionsChanged);
+    return () => {
+      window.removeEventListener('supplier_subrole_changed', handleRoleChanged);
+      window.removeEventListener('supplier_permissions_changed', handlePermissionsChanged);
+    };
+  }, [activeTab, currentSubRole, handleTabChange]);
+
+  // Load active supplier permissions from database on dashboard mount
+  useEffect(() => {
+    supplierApiService.fetchMySupplierPermissions()
+      .then((res) => {
+        if (res && res.success) {
+          if (res.supplierRole) {
+            setStoredSupplierSubRole(res.supplierRole);
+            setCurrentSubRole(res.supplierRole);
+          }
+          if (Array.isArray(res.permissions)) {
+            setStoredSupplierPermissions(res.permissions);
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn('Could not fetch active supplier permissions:', err?.message);
+      });
+  }, []);
 
   // Sync tab with URL on browser back/forward (SPA navigation)
   useEffect(() => {
@@ -322,6 +363,81 @@ export default function SellerWebDashboard1({ onNavigate, onBack, initialTab }) 
     };
   }, [loadDashboardData]);
 
+  // Live Sound Chime Preferences & Audio Test
+  const [soundEnabled, setSoundEnabled] = useState(() => isSoundAlertEnabled());
+  const [isSseConnected, setIsSseConnected] = useState(false);
+
+  const toggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    setSoundAlertEnabled(next);
+    if (next) {
+      toast.success('🔊 Order sound chime enabled! You will hear a pleasant chime on every new order.');
+      playTestChime();
+    } else {
+      toast('🔇 Order sound chime muted');
+    }
+  };
+
+  const handleTestChime = () => {
+    playTestChime();
+    toast('🎵 Playing test order chime (3s bell)...', { duration: 3500 });
+  };
+
+  // Live Server-Sent Events (SSE) Stream Connection for Cross-Device / Cross-Browser Orders
+  useEffect(() => {
+    let es = null;
+    const token = getAuthToken();
+    if (!token) return;
+
+    try {
+      const cleanToken = encodeURIComponent(token);
+      const streamUrl = `${API_BASE}/supplier/orders/live-stream?token=${cleanToken}`;
+      es = new EventSource(streamUrl);
+
+      es.addEventListener('connected', () => {
+        setIsSseConnected(true);
+      });
+
+      es.addEventListener('NEW_ORDER', (e) => {
+        try {
+          const payload = JSON.parse(e.data);
+          const ord = payload.order;
+          if (ord?.id) {
+            knownOrderIdsRef.current.add(ord.id);
+          }
+          playOrderChime();
+          loadDashboardData(false);
+          const displayId = ord.displayId || String(ord.id).slice(-8).toUpperCase();
+          const amt = Number(ord.totalAmount || 0).toLocaleString('en-IN');
+          toast.success(
+            `🔔 New Order Received! #${displayId} (₹${amt})`,
+            {
+              duration: 10000,
+              description: `Customer: ${ord.customerName} • 1-Click to view in Orders & Dispatch`,
+              action: {
+                label: 'View in Orders',
+                onClick: () => handleTabChange('orders'),
+              },
+            }
+          );
+        } catch (parseErr) {
+          console.warn('SSE event parse error:', parseErr);
+        }
+      });
+
+      es.onerror = () => {
+        setIsSseConnected(false);
+      };
+    } catch (sseErr) {
+      console.warn('SSE stream error:', sseErr);
+    }
+
+    return () => {
+      if (es) es.close();
+    };
+  }, [loadDashboardData, handleTabChange]);
+
   // Safe Logout Handler
   const performLogout = async () => {
     try {
@@ -341,7 +457,7 @@ export default function SellerWebDashboard1({ onNavigate, onBack, initialTab }) 
       localStorage.removeItem('supplier');
       sessionStorage.clear();
       toast.success('Successfully logged out of Supplier portal');
-      handleNav('/supplier-login');
+      handleNav('/supplier/auth/login');
     }
   };
 
@@ -381,14 +497,50 @@ export default function SellerWebDashboard1({ onNavigate, onBack, initialTab }) 
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => handleTabChange('staff')}
-          className="inline-flex items-center gap-1.5 font-bold text-pink-700 hover:text-pink-800 bg-pink-50 hover:bg-pink-100 px-3 py-1 rounded-lg transition cursor-pointer text-xs"
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>Switch / Test RBAC Roles</span>
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Live Order Audio Chime Controls */}
+          <button
+            type="button"
+            onClick={toggleSound}
+            className={`inline-flex items-center gap-1.5 font-bold px-3 py-1 rounded-lg transition text-xs cursor-pointer border ${
+              soundEnabled
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+            }`}
+            title={soundEnabled ? 'Order sound chime is active (Plays on incoming orders)' : 'Order sound chime is muted'}
+          >
+            {soundEnabled ? (
+              <>
+                <Volume2 className="w-3.5 h-3.5 text-emerald-600 animate-pulse" />
+                <span>Chime: ON</span>
+              </>
+            ) : (
+              <>
+                <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                <span>Chime: MUTED</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleTestChime}
+            className="inline-flex items-center gap-1.5 font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg transition text-xs cursor-pointer shadow-2xs"
+            title="Test the 3-second merchant order notification sound"
+          >
+            <Bell className="w-3.5 h-3.5 text-[#b7004d]" />
+            <span>Test Chime 🎵</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange('staff')}
+            className="inline-flex items-center gap-1.5 font-bold text-pink-700 hover:text-pink-800 bg-pink-50 hover:bg-pink-100 px-3 py-1 rounded-lg transition cursor-pointer text-xs"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Switch / Test RBAC Roles</span>
+          </button>
+        </div>
       </div>
 
       {!isAllowed ? (

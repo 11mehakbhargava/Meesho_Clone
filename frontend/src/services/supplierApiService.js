@@ -13,7 +13,31 @@ const SUPPLIER_KEY = 'meesho_supplier_user';
  */
 export function getAuthToken() {
   try {
-    return localStorage.getItem(TOKEN_KEY) || null;
+    const directToken =
+      localStorage.getItem(TOKEN_KEY) ||
+      localStorage.getItem('supplierToken') ||
+      localStorage.getItem('supplier_token') ||
+      localStorage.getItem('token') ||
+      localStorage.getItem('firebase_token') ||
+      localStorage.getItem('mshoppy_supplier_token');
+
+    if (directToken && directToken !== 'null' && directToken !== 'undefined') {
+      return directToken;
+    }
+
+    // Fallback: Check stored supplier / user profile object
+    const rawUser =
+      localStorage.getItem(SUPPLIER_KEY) ||
+      localStorage.getItem('supplier') ||
+      localStorage.getItem('user');
+
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      const possibleToken = parsed?.token || parsed?.id || parsed?.uid;
+      if (possibleToken) return possibleToken;
+    }
+
+    return null;
   } catch {
     return null;
   }
@@ -21,7 +45,10 @@ export function getAuthToken() {
 
 export function getCurrentSupplier() {
   try {
-    const raw = localStorage.getItem(SUPPLIER_KEY);
+    const raw =
+      localStorage.getItem(SUPPLIER_KEY) ||
+      localStorage.getItem('supplier') ||
+      localStorage.getItem('user');
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -118,7 +145,7 @@ async function request(endpoint, options = {}) {
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-      throw new Error(data.message || `API error (${response.status})`);
+      throw new Error(data.message || data.error || data.details || `API error (${response.status})`);
     }
 
     return data;
@@ -137,47 +164,18 @@ async function request(endpoint, options = {}) {
  * ========================================================
  */
 
-// Mobile Send OTP
-export async function sendOtp(phone) {
-  return request('/supplier/auth/send-otp', {
-    method: 'POST',
-    body: JSON.stringify({ phone }),
-  });
-}
-
-// Mobile Verify OTP
-export async function verifyOtp(phone, otp, name = '') {
-  const data = await request('/supplier/auth/verify-otp', {
-    method: 'POST',
-    body: JSON.stringify({ phone, otp, name }),
-  });
-
-  if (data.token && data.supplier) {
-    saveAuthSession(data.token, data.supplier, true);
-  }
-  return data;
-}
-
-// Login Supplier (Firebase UID Based)
-export async function loginSupplier({ firebaseUid, email }) {
+// Login Supplier (PostgreSQL Database + Firebase UID Based)
+export async function loginSupplier({ firebaseUid, email, phone, password }) {
   const data = await request('/supplier/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ firebaseUid, email }),
+    body: JSON.stringify({ firebaseUid, email, phone, password }),
   });
 
-  if (data.user) {
-    saveAuthSession(firebaseUid, data.user, true);
+  const sessionToken = data.token || firebaseUid || data.user?.id;
+  if (data.user && sessionToken) {
+    saveAuthSession(sessionToken, data.user, true);
   }
   return data;
-}
-
-// Email/ID + Password Login (Firebase wrapper for backward compatibility)
-export async function loginWithPassword(identifier, password) {
-  // If identifier is an object containing firebaseUid, forward to loginSupplier
-  if (typeof identifier === 'object' && identifier?.firebaseUid) {
-    return loginSupplier(identifier);
-  }
-  return loginSupplier({ firebaseUid: identifier, email: identifier });
 }
 
 // Register New Supplier (Firebase UID Based)
@@ -340,6 +338,25 @@ export async function updateSupplierProduct(productId, updateData) {
   return data.data;
 }
 
+// Fast Inline Row-Level Stock Update (Stepper & Direct Input)
+export async function updateSupplierProductStock(productId, stockOrDelta) {
+  const payload = typeof stockOrDelta === 'object' ? stockOrDelta : { stock: Number(stockOrDelta) };
+  const data = await request(`/supplier/products/${productId}/stock`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return data;
+}
+
+// 1-Click Fast Price Recommendation Application
+export async function updateSupplierProductPrice(productId, price) {
+  const data = await request(`/supplier/products/${productId}/price`, {
+    method: 'PATCH',
+    body: JSON.stringify({ price: Number(price) }),
+  });
+  return data;
+}
+
 // Delete Product
 export async function deleteSupplierProduct(productId) {
   return request(`/supplier/products/${productId}`, {
@@ -379,17 +396,36 @@ export async function bulkUploadSupplierProducts(products) {
 
 // Get Categories
 export async function fetchCategories() {
-  const data = await request('/supplier/categories');
-  return data.data || [];
+  try {
+    const data = await request('/supplier/categories');
+    if (data?.data && Array.isArray(data.data) && data.data.length > 0) {
+      return data.data;
+    }
+  } catch (err) {
+    console.warn('[SupplierAPI] Primary fetchCategories failed, trying public fallback:', err.message);
+  }
+  try {
+    const res = await fetch(`${API_BASE_URL}/categories`);
+    if (res.ok) {
+      const json = await res.json();
+      return json?.data || [];
+    }
+  } catch (e) {
+    console.warn('[SupplierAPI] Public categories fallback failed:', e);
+  }
+  return [];
 }
 
-// Add Category
-export async function createCategory(categoryData) {
-  const data = await request('/supplier/categories', {
-    method: 'POST',
-    body: JSON.stringify(categoryData),
-  });
-  return data.data;
+// Get Category Dynamic Attributes Schema (Taxonomy / Custom DB Schema)
+export async function fetchCategoryAttributes(slug) {
+  if (!slug || slug === 'CUSTOM') return [];
+  try {
+    const data = await request(`/categories/${encodeURIComponent(slug)}/attributes`);
+    return data?.attributes || [];
+  } catch (error) {
+    console.warn(`[SupplierAPI] Failed to fetch category attributes for ${slug}:`, error.message);
+    return [];
+  }
 }
 
 // Get Orders for Supplier
@@ -412,6 +448,13 @@ export async function updateOrderStatus(orderId, orderStatus, orderItemId = null
 // Get Settlements & Payouts (Finance)
 export async function fetchSupplierSettlements() {
   const data = await request('/supplier/finance-settlements');
+  return data.data;
+}
+
+// Get Monthly GSTR-1 & HSN Tax Report (Finance)
+export async function fetchSupplierGstReport(month = '') {
+  const q = month ? `?month=${encodeURIComponent(month)}` : '';
+  const data = await request(`/supplier/finance-settlements/gst-report${q}`);
   return data.data;
 }
 
@@ -442,6 +485,39 @@ export function downloadShippingLabel(orderId) {
   window.open(url, '_blank');
 }
 
+export async function downloadBatchShippingLabels(orderIds) {
+  const token = getAuthToken();
+  const res = await fetch(`${API_BASE_URL}/supplier/orders/batch-shipping-labels`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ orderIds }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Failed to download batch labels' }));
+    throw new Error(err.error || 'Failed to download batch labels');
+  }
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `BatchShippingLabels-${orderIds.length}-Orders.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+export async function bulkUpdateSupplierOrderStatus(orderIds, status) {
+  const data = await request('/supplier/orders/bulk-status', {
+    method: 'POST',
+    body: JSON.stringify({ orderIds, status }),
+  });
+  return data;
+}
+
 export async function fetchSupplierReturns() {
   const data = await request('/supplier/returns');
   return data.data;
@@ -451,6 +527,48 @@ export async function updateReturnStatus(id, status, extra = {}) {
   const data = await request(`/supplier/returns/${id}/status`, {
     method: 'PATCH',
     body: JSON.stringify({ status, ...extra }),
+  });
+  return data;
+}
+
+// Upload Unboxing Proof Photos & Videos for SPF Claims
+export async function uploadReturnProofMedia(files) {
+  const token = getAuthToken();
+  const formData = new FormData();
+  if (Array.isArray(files)) {
+    files.forEach((f) => formData.append('proofs', f));
+  } else if (files instanceof FileList) {
+    Array.from(files).forEach((f) => formData.append('proofs', f));
+  } else if (files instanceof FormData) {
+    const res = await fetch(`${API_BASE_URL}/supplier/returns/upload-proof`, {
+      method: 'POST',
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: files,
+    });
+    return res.json();
+  }
+
+  const res = await fetch(`${API_BASE_URL}/supplier/returns/upload-proof`, {
+    method: 'POST',
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: formData,
+  });
+  return res.json();
+}
+
+// Submit SPF (Supplier Protection Fund) Claim
+export async function submitSpfClaim(claimData) {
+  const data = await request('/supplier/returns/spf-claims', {
+    method: 'POST',
+    body: JSON.stringify(claimData),
+  });
+  return data;
+}
+
+// Fetch SPF Claims History & Stats
+export async function fetchSpfClaims() {
+  const data = await request('/supplier/returns/spf-claims', {
+    method: 'GET',
   });
   return data;
 }
@@ -469,15 +587,109 @@ export async function replyToSupplierReview(reviewId, reply) {
   return data;
 }
 
+/**
+ * ========================================================
+ * 12. TEAM & RBAC PERMISSIONS HUB (100% Database-Driven)
+ * ========================================================
+ */
+
+/**
+ * Fetch all supplier & staff profiles with their database roles and permissions
+ */
+export async function fetchSupplierStaffList() {
+  return request('/supplier/rbac/staff', { method: 'GET' });
+}
+
+/**
+ * Fetch current logged-in supplier's active permissions from database
+ */
+export async function fetchMySupplierPermissions() {
+  return request('/supplier/rbac/my-permissions', { method: 'GET' });
+}
+
+/**
+ * Update a supplier or staff profile's role, permissions, and station
+ */
+export async function updateSupplierStaffPermissions(id, payload) {
+  return request(`/supplier/rbac/staff/${id}/permissions`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Create/Invite a new staff member under the supplier store
+ */
+export async function createSupplierStaff(payload) {
+  return request('/supplier/rbac/staff', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Remove or deactivate a staff member
+ */
+export async function deleteSupplierStaff(id) {
+  return request(`/supplier/rbac/staff/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+/**
+ * Toggle active/suspended status of a staff member
+ */
+export async function toggleSupplierStaffStatus(id, isActive) {
+  return request(`/supplier/rbac/staff/${id}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isActive }),
+  });
+}
+
+/**
+ * Update staff member's basic profile details (name, phone, station)
+ */
+export async function updateSupplierStaffProfile(id, payload) {
+  return request(`/supplier/rbac/staff/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Fetch Live Staff Activity & Audit Trail for Store Owner
+ */
+export async function fetchSupplierAuditTrail(limit = 50) {
+  const data = await request(`/supplier/rbac/audit-trail?limit=${limit}`);
+  return data.logs || [];
+}
+
+/**
+ * Reset a staff member's PostgreSQL password (Store Owner / Admin)
+ */
+export async function resetSupplierStaffPassword(id, password = '') {
+  return request(`/supplier/rbac/staff/${id}/reset-password`, {
+    method: 'PATCH',
+    body: JSON.stringify({ password: password || undefined }),
+  });
+}
+
+/**
+ * Change own PostgreSQL login password
+ */
+export async function changeMySupplierPassword(currentPassword, newPassword) {
+  return request('/supplier/rbac/change-password', {
+    method: 'PATCH',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
 export default {
   getAuthToken,
   getCurrentSupplier,
   saveAuthSession,
   clearAuthSession,
-  sendOtp,
-  verifyOtp,
   loginSupplier,
-  loginWithPassword,
   registerSupplier,
   logoutSupplier,
   fetchSupplierProfile,
@@ -490,21 +702,39 @@ export default {
   fetchSupplierProducts,
   createSupplierProduct,
   updateSupplierProduct,
+  updateSupplierProductStock,
+  updateSupplierProductPrice,
   deleteSupplierProduct,
   bulkUpdateSupplierProducts,
   bulkDeleteSupplierProducts,
   bulkUploadSupplierProducts,
   fetchCategories,
-  createCategory,
+  fetchCategoryAttributes,
   fetchSupplierOrders,
   updateOrderStatus,
   fetchSupplierSettlements,
+  fetchSupplierGstReport,
   requestSupplierPayout,
   fetchSupplierAnalytics,
   downloadOrderInvoice,
   downloadShippingLabel,
+  downloadBatchShippingLabels,
+  bulkUpdateSupplierOrderStatus,
   fetchSupplierReturns,
   updateReturnStatus,
+  uploadReturnProofMedia,
+  submitSpfClaim,
+  fetchSpfClaims,
   fetchSupplierReviews,
   replyToSupplierReview,
+  fetchSupplierStaffList,
+  fetchMySupplierPermissions,
+  updateSupplierStaffPermissions,
+  createSupplierStaff,
+  deleteSupplierStaff,
+  toggleSupplierStaffStatus,
+  updateSupplierStaffProfile,
+  fetchSupplierAuditTrail,
+  resetSupplierStaffPassword,
+  changeMySupplierPassword,
 };
